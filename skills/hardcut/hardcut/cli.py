@@ -9,7 +9,7 @@ import tempfile
 
 from . import __version__, beats, looks, sfx
 from .edit import Edit, seconds
-from .media import HardcutError, write_wav
+from .media import HardcutError, probe, write_wav
 from .registry import RECIPES, get
 
 KINDS = ("cut", "speed", "camera", "look")
@@ -50,8 +50,11 @@ def deliver(path, preset):
     root, ext = os.path.splitext(path)
     out = f"{root}_{preset}.mp4"
     # youtube-shorts and friends are ffmpeg-skill's own preset names, so new ones work without a change here
-    r = subprocess.run([sys.executable, os.path.join(skill, "scripts", "export.py"), path, "--preset", preset,
-                        "-o", out, "--overwrite", "--json-brief"], capture_output=True, text=True)
+    # platform presets drop 60 fps to 30. Our file is already H.264, so above 30 keep the picture and level the sound.
+    smooth = probe(path)["fps"] > 31 and probe(path)["codec"] == "h264" and preset in ("tiktok", "reels", "shorts", "youtube")
+    tool = ["loudness.py", path, "--target", "-14"] if smooth else ["export.py", path, "--preset", preset]
+    r = subprocess.run([sys.executable, os.path.join(skill, "scripts", tool[0]), *tool[1:], "-o", out, "--overwrite",
+                        "--json-brief"], capture_output=True, text=True)
     if r.returncode:
         raise HardcutError(f"ffmpeg-skill could not export {preset}: {(r.stdout or r.stderr).strip()[-400:]}")
     return out

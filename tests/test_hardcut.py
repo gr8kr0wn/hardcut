@@ -205,3 +205,39 @@ def test_sound_follows_picture(clips, tmp_path):
     s = np.abs(e.stems()[0]).mean(1)
     assert s[int(1.3 * SR):int(1.9 * SR)].max() < 1e-3 < s[int(2.3 * SR):int(2.6 * SR)].max()
     assert read_audio(probe(clips["mute"]), 0, 1).max() == 0
+
+
+def test_velocity_bursts_on_the_beat(clips, tmp_path):
+    m = edit({"clips": [{"src": clips["a"], "fx": ["velocity"]}], "music": clips["beat"]}, tmp_path).clips[0].map
+    beat = [m.rate[i] for i in range(12, len(m.rate) - 1, 12)]       # 120 BPM at 24 fps
+    between = [m.rate[i] for i in range(7, len(m.rate) - 1, 12)]
+    assert min(beat) > 1.6 and max(between) < .6
+
+
+def test_focus_follows(clips, tmp_path):
+    def shot(focus, k):
+        e = edit({"size": [90, 180], "clips": [{"src": clips["a"], "focus": focus}]}, tmp_path)
+        return next(e.clips[0].frames(k, 1)).astype(int)
+    move = [[0, 0], [2, 1]]
+    assert np.abs(shot(move, 0) - shot(0, 0)).mean() < 1 < np.abs(shot(0, 0) - shot(1, 0)).mean()
+    assert np.abs(shot(move, 60) - shot(1, 60)).mean() < 1            # and seeking into the clip keeps the track in step
+    with pytest.raises(HardcutError, match="focus"):
+        edit({"clips": [{"src": clips["a"], "focus": 3}]}, tmp_path)
+
+
+def test_smooth_60fps_from_24fps_source(clips, tmp_path):
+    e = edit({"fps": 60, "clips": [{"src": clips["b"], "out": 1, "fx": [{"id": "velocity", "fast": 1, "slow": .5}]}],
+              }, tmp_path)
+    f = [x.astype(int) for x in e.frames()]
+    moved = [np.abs(a - b).mean() for a, b in zip(f, f[1:])]
+    assert sum(m < .05 for m in moved) < len(moved) * .1             # new pictures, not repeats
+    e = edit({"fps": 60, "clips": [{"src": clips["a"]}, {"src": clips["b"]}], "cuts": ["whip-pan"]}, tmp_path)
+    assert e.spans[0][1] == 35                                       # the move lasts as long as it does at 24 fps
+
+
+def test_velocity_stays_on_the_beat_after_an_overlap(clips, tmp_path):
+    e = edit({"clips": [{"src": clips["a"]}, {"src": clips["a"], "fx": ["velocity"]}], "cuts": ["shockwave"],
+              "music": clips["beat"], "snap": 1}, tmp_path)
+    c, f = e.clips[1], 24
+    hits = [b for b in e.grid["beats"] if e.starts[1] / f + .5 < b < e.total / f - .2]
+    assert hits and min(c.map.rate[round(b * f) - e.starts[1]] for b in hits) > 1.4

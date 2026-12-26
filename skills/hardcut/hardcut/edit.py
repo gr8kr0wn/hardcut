@@ -13,7 +13,7 @@ from .fx import Retimer
 from .media import SR, HardcutError, Writer, mux, probe, read_audio, read_frames, standard_fps, write_wav
 from .registry import get
 
-CLIP_KEYS = {"src", "in", "out", "fx", "gain", "beats"}
+CLIP_KEYS = {"src", "in", "out", "fx", "gain", "beats", "focus"}
 PLAN_KEYS = {"clips", "cuts", "look", "music", "fps", "size", "sfx", "output", "snap", "volume"}
 
 
@@ -45,7 +45,7 @@ def spec(x, kind):
 
 
 class Clip:
-    def __init__(self, i, d, fps, size, base, tmp):
+    def __init__(self, i, d, fps, size, base, tmp, grid=None, lead=0.0):
         extra = set(d) - CLIP_KEYS
         if extra:
             raise HardcutError(f"clip {i + 1}: unknown key {', '.join(sorted(extra))}. Known: {', '.join(sorted(CLIP_KEYS))}")
@@ -61,6 +61,7 @@ class Clip:
             raise HardcutError(f"clip {i + 1}: in {self.start:g} and out {end:g} do not fit a {dur:.2f}s file.")
         self.src_n = max(1, int(round((min(end, dur) - self.start) * fps)))
         self.gain = float(d.get("gain", 1))
+        self.focus = self._focus(d.get("focus"))
         self.speed, self.moves, self.hits = None, [], []
         for x in d.get("fx", []):
             r, p, o = spec(x, "fx")
@@ -76,6 +77,10 @@ class Clip:
         self.map = None
         if self.speed:
             r, p, o, at = self.speed
+            if "beat" in p and not p["beat"] and grid:
+                p["beat"] = 60 / grid["bpm"]
+            if "beat" in p:
+                p["lead"] = lead                        # under an overlap the clip starts before its beat
             self.map = r.fn(self.src_n, float(fps), at * float(fps), p)
         self.n = len(self.map.pos) if self.map else self.src_n
         self.beats = [seconds(b) for b in d.get("beats", [])]
@@ -87,6 +92,19 @@ class Clip:
                     t = self.out_time(at) if r.kind == "speed" else at
                     self.hits.append((t + span * r.sound_at, name))
 
+    def _focus(self, f):
+        """0.3, or [[0, 0.3], [1.5, 0.6]] to follow a subject. Seconds count from the clip's in point."""
+        if f is None:
+            return None
+        try:
+            f = [[0.0, float(f)]] if isinstance(f, (int, float)) else [[float(t), float(x)] for t, x in f]
+        except (TypeError, ValueError):
+            f = []
+        if not f or not all(0 <= x <= 1 for _, x in f):
+            raise HardcutError(f"clip {self.i + 1}: focus is a number from 0 (left) to 1 (right), "
+                               "or a list of [second, number] pairs.")
+        return f
+
     def out_time(self, at):
         """Clip-output seconds at which source second `at` first appears."""
         return float(np.argmax(self.map.pos >= at * float(self.fps) - .5)) / float(self.fps)
@@ -95,13 +113,14 @@ class Clip:
     def plain(self):
         """True when a timeline can point at the camera file itself."""
         i = self.info
-        return not (self.map or self.moves or i["rotated"]) and (i["width"], i["height"]) == self.size \
+        return not (self.map or self.moves or self.focus or i["rotated"]) and (i["width"], i["height"]) == self.size \
             and standard_fps(i["fps"]) == self.fps
 
     def frames(self, first=0, count=None):
         count = self.n - first if count is None else count
         if self.map is None and not self.moves:
-            yield from read_frames(self.info, self.start + first / float(self.fps), count, self.size, self.fps)
+            yield from read_frames(self.info, self.start + first / float(self.fps), count, self.size, self.fps,
+                                   self.focus, first / float(self.fps))
             return
         for k, img in enumerate(self._moved()):
             if k >= first + count:
@@ -118,22 +137,26 @@ class Clip:
 
     def _timed(self):
         if self.map is None:
-            yield from read_frames(self.info, self.start, self.src_n, self.size, self.fps)
+            yield from read_frames(self.info, self.start, self.src_n, self.size, self.fps, self.focus)
             return
         w, h = self.size
-        need = self.src_n * w * h * 3
+        # read a slower source at its own rate, so 60 fps slow motion is built from real frames and not from repeats
+        rate = min(self.fps, standard_fps(self.info["fps"]))
+        step = float(rate / self.fps)
+        count = max(1, int(round(self.src_n * step)))
+        need = count * w * h * 3
         if need > shutil.disk_usage(self.tmp).free * .8:
             raise HardcutError(f"clip {self.i + 1}: a speed move on {self.src_n / self.fps:.0f}s needs "
                                f"{need / 1e9:.0f} GB of scratch space. Trim the clip with in and out first.")
         path = os.path.join(self.tmp, f"clip{self.i}.raw")
-        store = np.memmap(path, np.uint8, "w+", shape=(self.src_n, h, w, 3))
-        for j, f in enumerate(read_frames(self.info, self.start, self.src_n, self.size, self.fps)):
+        store = np.memmap(path, np.uint8, "w+", shape=(count, h, w, 3))
+        for j, f in enumerate(read_frames(self.info, self.start, count, self.size, rate, self.focus)):
             store[j] = f
         rt, m = Retimer(store), self.map
         span = np.abs(m.rate) if m.span is None else m.span
         try:
             for k, pos in enumerate(m.pos):
-                img = rt.at(float(pos), float(span[k]))
+                img = rt.at(float(pos) * step, float(span[k]) * step)
                 yield m.post(k, img) if m.post else img
         finally:
             del rt, store
@@ -193,10 +216,15 @@ class Edit:
         if len(given) > len(raw) - 1:
             raise HardcutError(f"plan: {len(raw)} clips have {len(raw) - 1} cuts between them, but cuts lists {len(given)}.")
         self.cuts = [spec(c, "cut") if c else None for c in given + [None] * (len(raw) - 1 - len(given))]
+        for c, x in zip(self.cuts, given):                  # lengths are written for 24 fps; keep the timing at 60
+            if c and not (isinstance(x, dict) and "frames" in x):
+                c[1]["frames"] = round(c[1]["frames"] * max(1, float(self.fps) / 24))
         self.grid = None
-        if self.music and (plan.get("snap") or any("beat-pulse" in str(c.get("fx", "")) for c in raw)):
+        if self.music and (plan.get("snap") or any(m in str(c.get("fx", "")) for c in raw for m in ("beat-pulse", "velocity"))):
             self.grid = beatlib.find(self.music["src"])
-        self.clips = [Clip(i, c, self.fps, self.size, base, tmp) for i, c in enumerate(raw)]
+        leads = [0.0] + [self._window(j)[0] / 2 / float(self.fps) if c and c[0].mode == "overlap" else 0.0
+                         for j, c in enumerate(self.cuts)]
+        self.clips = [Clip(i, c, self.fps, self.size, base, tmp, self.grid, leads[i]) for i, c in enumerate(raw)]
         if plan.get("snap"):
             self._snap(raw, tmp, max(1, int(plan["snap"])))
         self._layout()

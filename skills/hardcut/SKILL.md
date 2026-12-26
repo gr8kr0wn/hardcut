@@ -1,11 +1,11 @@
 ---
 name: hardcut
-description: Signature video editing moves on real footage - whip pans, crash zooms, film burns, glitch and strobe cuts, speed ramps with optical-flow slow motion, freeze frames, rewinds, camera shake, punch-ins, cinematic looks and LUTs, beat-synced montages, matching sound effects - with a Premiere Pro / DaVinci Resolve handoff. Use when someone wants a transition, a speed ramp, a hype or cinematic edit, a montage cut to music, a colour look, or says "make this edit hit harder", even if they name no effect. Pairs with ffmpeg-skill for trims, silence removal, captions, loudness and platform exports.
+description: Signature video editing moves on real footage - whip pans, crash zooms, film burns, glitch and strobe cuts, speed ramps and beat-synced velocity edits with optical-flow slow motion, freeze frames, rewinds, camera shake, punch-ins, cinematic looks and LUTs, beat-synced montages, matching sound effects - with a Premiere Pro / DaVinci Resolve handoff. Use when someone wants a transition, a speed ramp, a hype or cinematic edit, a montage cut to music, a colour look, or says "make this edit hit harder", even if they name no effect. Pairs with ffmpeg-skill for trims, silence removal, captions, loudness and platform exports.
 ---
 
 # HARDCUT
 
-33 editing moves you call by name. Each has real motion blur, its own sound effect, and advice on when to leave it out.
+34 editing moves you call by name. Each has real motion blur, its own sound effect, and advice on when to leave it out.
 
 Run everything through `python3 <skill-dir>/run.py`. Below that is written `hardcut`.
 First use: `hardcut doctor`. It needs FFmpeg 5+, Python 3.10+, and `pip install numpy opencv-python-headless`.
@@ -50,6 +50,7 @@ Every command prints JSON. On `"ok": false`, `error` says what to change.
 | Tech, failure, something wrong | `glitch-cut`, `dutch-tilt` |
 | Build into a drop | `strobe-cut`, `slice-push`, `beat-stutter` |
 | The peak of an action | `hero-ramp` |
+| TikTok or AMV edit to a hard track | `velocity` on every moving shot after the drop |
 | Meet a character, show a number | `freeze-hit` |
 | Something lands | `impact-shake` |
 | Talking head drags, jump cut shows | `punch-in` |
@@ -84,10 +85,24 @@ An edit is a JSON file. Paths are relative to it. Times are seconds or `m:ss`.
 - `snap: 1` trims every clip so cuts land on a beat; `2` uses every second beat. Clips are only shortened, so give each
   half a second extra. Check `music.confidence` in the result: under 0.4, listen before trusting the grid.
 - `volume` sets the clips' own sound, `sfx` the effects level (or `false`), `gain` one clip.
-- Clips of another shape are filled and centre-cropped to `size`. Reframe an off-centre subject with ffmpeg-skill first.
+- Clips of another shape are filled and cropped to `size`. `focus` says what the crop keeps: `0.3` (0 left, 1 right), or
+  `[[0, 0.3], [1.5, 0.6]]` to follow a subject across the clip. For vertical, set it on every clip after looking at frames.
+- 60 fps from a 24 or 30 fps source is smooth only on clips with a speed move. For a gentle one use
+  `{"id": "velocity", "fast": 1, "slow": 0.7, "beat": 4}`.
 
 `luma-melt`, `slice-push`, `strobe-cut` and `shockwave` overlap the two clips, so they shorten the edit by `frames`.
 All other cuts keep the running time exactly.
+
+## A TikTok edit, step by step
+
+1. Run `beats` on the track, then find the drop: the moment the bass jumps in. Start `music.in` 8 kicks or fewer before it, on a beat.
+2. Check the tempo against the bass. Slowed phonk and trap are often read at double time (168 for a real 84). Then use
+   `snap: 2` and set `velocity`'s `beat` to the kick spacing in seconds, not to the detected beat.
+3. Before the drop: two to four calm, slowed shots with a `slow-push`. The last one should be waiting for something.
+4. On the drop: `flash-frame` with the `impact` sound into the most striking shot, with `impact-shake`.
+5. After it: one or two kicks a shot, `velocity` on each, big transitions on about half the cuts. Keep `sfx` near 0.35.
+6. Put the best thing that happens in the footage exactly on a late kick, and end within two kicks of it.
+7. Render `size: [1080, 1920], fps: 60`. Look at frames around every cut for shots leaking in from the source's own edits.
 
 ## With ffmpeg-skill
 

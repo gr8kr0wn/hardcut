@@ -60,11 +60,25 @@ def standard_fps(fps):
     return best if abs(best - fps) < Fraction(1, 2) else fps.limit_denominator(1001)
 
 
-def read_frames(info, start, count, size, fps):
-    """Yield exactly `count` frames from `start` seconds, filled and centre-cropped to `size`."""
+def follow(points):
+    """[[second, place], ...] -> an ffmpeg expression that glides between the points. place runs 0..1."""
+    points = sorted(points)
+    e = f"{points[-1][1]:.4f}"
+    for (t0, a), (t1, b) in reversed(list(zip(points, points[1:]))):
+        u = f"((t-{t0:.4f})/{max(1e-3, t1 - t0):.4f})"
+        e = f"if(lt(t,{t1:.4f}),{a:.4f}+{b - a:.4f}*{u}*{u}*(3-2*{u}),{e})"
+    return f"if(lt(t,{points[0][0]:.4f}),{points[0][1]:.4f},{e})"
+
+
+def read_frames(info, start, count, size, fps, focus=None, skip=0.0):
+    """Yield exactly `count` frames from `start` seconds, filled and cropped to `size`.
+
+    focus: what the crop keeps, as [[second, across], ...]; `skip` is how far into that track we begin.
+    """
     w, h = size
+    x = follow([[t - skip, f] for t, f in focus]) if focus else "0.5"
     vf = (f"fps={fps},scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos+accurate_rnd"
-          f":in_color_matrix={info['matrix']},crop={w}:{h},format=rgb24")
+          f":in_color_matrix={info['matrix']},crop={w}:{h}:x='clip(iw*({x})-ow/2,0,iw-ow)',format=rgb24")
     p = subprocess.Popen([need("ffmpeg"), "-v", "error", "-ss", f"{start:.6f}", "-i", info["path"], "-an", "-vf", vf,
                           "-frames:v", str(count), "-f", "rawvideo", "-"], stdout=subprocess.PIPE)
     n, last = w * h * 3, None

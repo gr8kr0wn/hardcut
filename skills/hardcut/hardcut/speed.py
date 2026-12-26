@@ -49,6 +49,26 @@ def hero_ramp(n, fps, at, p):
     return Map(pos, np.gradient(pos) if len(pos) > 1 else _ones(pos))
 
 
+@recipe("velocity", "speed", "Speed pumps with the music: a burst on every beat, then a glide into slow motion.",
+        "TikTok and AMV edits, sport, cars, characters. Needs a shot that keeps moving.",
+        "Static shots, and talking.", fast=P(3.2, 1, 8, "speed on the beat"),
+        slow=P(.35, .08, 1, "speed between beats"), beat=P(0, 0, 4, "seconds between bursts, 0 follows the music"),
+        decay=P(.28, .05, .9, "how much of the beat the burst lasts"))
+def velocity(n, fps, at, p):
+    per = p["beat"] or .5
+    pos, x, sub = [], 0.0, 8
+    while x <= n - 1:
+        k = len(pos)
+        pos.append(x)
+        for j in range(sub):
+            u = (((k + (j + .5) / sub) / fps - p.get("lead", 0)) / per) % 1.0
+            burst = smooth(1 - u / p["decay"]) if u < p["decay"] else 0
+            lift = smooth((u - .9) / .1)                             # lean in just before the next beat
+            x += (p["slow"] + (p["fast"] - p["slow"]) * max(burst, .35 * lift)) / sub
+    pos = np.array(pos)
+    return Map(pos, np.gradient(pos) if len(pos) > 1 else _ones(pos))
+
+
 @recipe("freeze-hit", "speed", "Time stops on the frame, the picture punches in, then life goes on.",
         "Introducing a character, a stat, a punchline.", "A frame with a blink or motion blur; pick a clean one.",
         sound="shutter", sound_at=0, hold=P(1.1, .2, 10, "seconds frozen"), zoom=P(1.12, 1, 2, "push during the freeze"),

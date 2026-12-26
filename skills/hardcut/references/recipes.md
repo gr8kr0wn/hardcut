@@ -189,6 +189,20 @@ Rush in, hang in slow motion on the moment, snap back to speed.
 | `hang` | 0.35 | 0.05 to 3 | source seconds kept slow |
 | `ease` | 0.14 | 0.02 to 1 | source seconds to brake |
 
+### velocity
+
+Speed pumps with the music: a burst on every beat, then a glide into slow motion.
+
+- Use: TikTok and AMV edits, sport, cars, characters. Needs a shot that keeps moving.
+- Avoid: Static shots, and talking.
+
+| Setting | Default | Range | |
+|---|---|---|---|
+| `fast` | 3.2 | 1 to 8 | speed on the beat |
+| `slow` | 0.35 | 0.08 to 1 | speed between beats |
+| `beat` | 0 | 0 to 4 | seconds between bursts, 0 follows the music |
+| `decay` | 0.28 | 0.05 to 0.9 | how much of the beat the burst lasts |
+
 ### freeze-hit
 
 Time stops on the frame, the picture punches in, then life goes on.

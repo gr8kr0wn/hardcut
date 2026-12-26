@@ -1,5 +1,5 @@
 <h1 align="center">HARDCUT</h1>
-<p align="center"><b>33 pro video editing moves your AI agent can call by name.</b><br>Real footage in. Finished edit, or a Premiere / Resolve timeline, out. Runs on your machine.</p>
+<p align="center"><b>34 pro video editing moves your AI agent can call by name.</b><br>Real footage in. Finished edit, or a Premiere / Resolve timeline, out. Runs on your machine.</p>
 
 <p align="center"><a href="docs/media/reel.mp4"><img src="docs/media/hero.webp" alt="Reel cut with HARDCUT: a robot, a whip pan, a glitch cut and a film burn" width="100%"></a></p>
 
@@ -41,8 +41,8 @@ Needs FFmpeg 5+ and Python 3.10+. No GPU, no API key, no upload.
 ### Speed
 
 <table>
-<tr><td width="33%" valign="top"><img src="docs/media/hero-ramp.webp" alt="hero-ramp" width="100%"><br><b>hero-ramp</b><br>Rush in, hang in slow motion on the moment, snap back to speed.</td><td width="33%" valign="top"><img src="docs/media/freeze-hit.webp" alt="freeze-hit" width="100%"><br><b>freeze-hit</b><br>Time stops on the frame, the picture punches in, then life goes on.</td><td width="33%" valign="top"><img src="docs/media/beat-stutter.webp" alt="beat-stutter" width="100%"><br><b>beat-stutter</b><br>The same instant fires again and again, tighter each time.</td></tr>
-<tr><td width="33%" valign="top"><img src="docs/media/tape-rewind.webp" alt="tape-rewind" width="100%"><br><b>tape-rewind</b><br>Hit rewind: the shot spools backwards through a dirty tape deck.</td><td width="33%" valign="top"><img src="docs/media/step-print.webp" alt="step-print" width="100%"><br><b>step-print</b><br>Smeared, staggered slow motion: few frames, long shutter.</td></tr>
+<tr><td width="33%" valign="top"><img src="docs/media/hero-ramp.webp" alt="hero-ramp" width="100%"><br><b>hero-ramp</b><br>Rush in, hang in slow motion on the moment, snap back to speed.</td><td width="33%" valign="top"><img src="docs/media/velocity.webp" alt="velocity" width="100%"><br><b>velocity</b><br>Speed pumps with the music: a burst on every beat, then a glide into slow motion.</td><td width="33%" valign="top"><img src="docs/media/freeze-hit.webp" alt="freeze-hit" width="100%"><br><b>freeze-hit</b><br>Time stops on the frame, the picture punches in, then life goes on.</td></tr>
+<tr><td width="33%" valign="top"><img src="docs/media/beat-stutter.webp" alt="beat-stutter" width="100%"><br><b>beat-stutter</b><br>The same instant fires again and again, tighter each time.</td><td width="33%" valign="top"><img src="docs/media/tape-rewind.webp" alt="tape-rewind" width="100%"><br><b>tape-rewind</b><br>Hit rewind: the shot spools backwards through a dirty tape deck.</td><td width="33%" valign="top"><img src="docs/media/step-print.webp" alt="step-print" width="100%"><br><b>step-print</b><br>Smeared, staggered slow motion: few frames, long shutter.</td></tr>
 </table>
 
 ### Camera
