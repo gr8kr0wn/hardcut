@@ -83,7 +83,7 @@ def test_hero_ramp_is_slow_at_the_moment(clips, tmp_path):
 
 
 def test_effects_peak_on_the_cut(clips, tmp_path):
-    e = edit({"volume": 0, "clips": [{"src": clips["a"]}, {"src": clips["b"]}], "cuts": ["whip-pan"]}, tmp_path)
+    e = edit({"volume": 0, "sfx": True, "clips": [{"src": clips["a"]}, {"src": clips["b"]}], "cuts": ["whip-pan"]}, tmp_path)
     s = np.abs(e.stems()[1]).mean(1)
     centre = (s * np.arange(len(s))).sum() / s.sum() / SR
     assert centre == pytest.approx(3.0, abs=.08)
@@ -201,7 +201,7 @@ def test_small_things():
 
 
 def test_sound_follows_picture(clips, tmp_path):
-    e = edit({"sfx": False, "clips": [{"src": clips["a"], "fx": [{"id": "freeze-hit", "at": 1, "hold": 1}]}]}, tmp_path)
+    e = edit({"clips": [{"src": clips["a"], "fx": [{"id": "freeze-hit", "at": 1, "hold": 1}]}]}, tmp_path)
     s = np.abs(e.stems()[0]).mean(1)
     assert s[int(1.3 * SR):int(1.9 * SR)].max() < 1e-3 < s[int(2.3 * SR):int(2.6 * SR)].max()
     assert read_audio(probe(clips["mute"]), 0, 1).max() == 0
@@ -241,3 +241,16 @@ def test_velocity_stays_on_the_beat_after_an_overlap(clips, tmp_path):
     c, f = e.clips[1], 24
     hits = [b for b in e.grid["beats"] if e.starts[1] / f + .5 < b < e.total / f - .2]
     assert hits and min(c.map.rate[round(b * f) - e.starts[1]] for b in hits) > 1.4
+
+
+def test_no_sound_is_added_unless_asked(clips, tmp_path):
+    from hardcut.media import read_audio
+    clip = {"src": clips["a"], "fx": [{"id": "impact-shake", "at": 1}, {"id": "freeze-hit", "at": 2}]}
+    plan = {"volume": 0, "clips": [clip, {"src": clips["b"]}], "cuts": ["whip-pan"], "music": {"src": clips["beat"], "volume": 1, "fade": 0}}
+    e = edit(plan, tmp_path)
+    clip_sound, effects, music = e.stems()
+    assert not clip_sound.any() and not effects.any()
+    assert np.allclose(music, read_audio(probe(clips["beat"]), 0, len(music) / SR), atol=1e-4)      # the song, untouched
+    assert edit({**plan, "sfx": .5}, tmp_path).stems()[1].any()
+    one = edit({**plan, "cuts": [{"id": "whip-pan", "sfx": True}]}, tmp_path)
+    assert len([h for c in one.clips for h in c.hits]) == 0 and one.stems()[1].any()

@@ -12,7 +12,7 @@ Both shots are thrown sideways and meet inside the blur.
 
 - Use: Energy, a change of place, two shots that both move or are both static.
 - Avoid: Dialogue, or more than about two in a row.
-- Sound: `whoosh`
+- Sound effect, only if asked for: `whoosh`
 
 | Setting | Default | Range | |
 |---|---|---|---|
@@ -26,7 +26,7 @@ Dive into the first shot and land in the second.
 
 - Use: Moving closer in story or scale: wide to detail, outside to inside.
 - Avoid: Shots with text near the edges.
-- Sound: `whoosh`
+- Sound effect, only if asked for: `whoosh`
 
 | Setting | Default | Range | |
 |---|---|---|---|
@@ -41,7 +41,7 @@ The camera rolls out of one shot and into the next.
 
 - Use: Sport, skate, drone, dance. Matches a turning subject.
 - Avoid: Interviews and anything calm.
-- Sound: `whoosh`
+- Sound effect, only if asked for: `whoosh`
 
 | Setting | Default | Range | |
 |---|---|---|---|
@@ -55,7 +55,7 @@ The signal breaks, both shots fight for the screen, the new one wins.
 
 - Use: Tech, crypto, hacking, a system failing, a reveal of something wrong.
 - Avoid: Warm or natural stories.
-- Sound: `glitch`
+- Sound effect, only if asked for: `glitch`
 
 | Setting | Default | Range | |
 |---|---|---|---|
@@ -68,7 +68,7 @@ The film catches fire in the gate and burns through to the next shot.
 
 - Use: Time passing, memory, travel, music videos, ending a chapter.
 - Avoid: Clean product work.
-- Sound: `burn`
+- Sound effect, only if asked for: `burn`
 
 | Setting | Default | Range | |
 |---|---|---|---|
@@ -81,7 +81,7 @@ Exposure blows out for a blink and the new shot burns in.
 
 - Use: On a drum hit, a camera flash, a memory, trailers.
 - Avoid: Many in a row: more than three flashes a second can trigger seizures.
-- Sound: `impact`
+- Sound effect, only if asked for: `impact`
 
 | Setting | Default | Range | |
 |---|---|---|---|
@@ -94,7 +94,7 @@ The next shot grows out of the brightest parts of this one.
 
 - Use: Slow, beautiful work: weddings, travel, titles, fire, windows and sky.
 - Avoid: Flat, evenly lit shots, which just dissolve.
-- Sound: `riser`
+- Sound effect, only if asked for: `riser`
 
 | Setting | Default | Range | |
 |---|---|---|---|
@@ -108,7 +108,7 @@ The frame splits into strips that slam past each other.
 
 - Use: Hype edits, sneaker and sport promos, a drop in the music.
 - Avoid: Faces in close-up mid-sentence.
-- Sound: `whoosh`
+- Sound effect, only if asked for: `whoosh`
 
 | Setting | Default | Range | |
 |---|---|---|---|
@@ -122,7 +122,7 @@ The glass bends, the picture bulges through it and snaps flat.
 
 - Use: Music videos, fisheye skate looks, dreamy or drunk moments.
 - Avoid: Straight architecture you want to keep straight.
-- Sound: `sub-drop`
+- Sound effect, only if asked for: `sub-drop`
 
 | Setting | Default | Range | |
 |---|---|---|---|
@@ -135,7 +135,7 @@ The projector loses its loop: frames roll, a frame line flashes past, then it lo
 
 - Use: Retro, documentary, archive, a hard change of era.
 - Avoid: Modern tech looks.
-- Sound: `projector`
+- Sound effect, only if asked for: `projector`
 
 | Setting | Default | Range | |
 |---|---|---|---|
@@ -148,7 +148,7 @@ The two shots flicker against each other, faster and faster, until one stays.
 
 - Use: Building into a drop, fights, club footage, two things that are secretly the same.
 - Avoid: Any audience you cannot warn about flashing images.
-- Sound: `shutter`
+- Sound effect, only if asked for: `shutter`
 
 | Setting | Default | Range | |
 |---|---|---|---|
@@ -161,7 +161,7 @@ A pressure ring bursts from the centre and the new shot is behind it.
 
 - Use: Impacts, explosions, logo hits, bass drops.
 - Avoid: Quiet scenes.
-- Sound: `impact`
+- Sound effect, only if asked for: `impact`
 
 | Setting | Default | Range | |
 |---|---|---|---|
@@ -179,7 +179,7 @@ Rush in, hang in slow motion on the moment, snap back to speed.
 
 - Use: The peak of any action: a jump, a hit, a turn, a reveal.
 - Avoid: A moment the viewer cannot pick out.
-- Sound: `sub-drop`
+- Sound effect, only if asked for: `sub-drop`
 
 | Setting | Default | Range | |
 |---|---|---|---|
@@ -209,7 +209,7 @@ Time stops on the frame, the picture punches in, then life goes on.
 
 - Use: Introducing a character, a stat, a punchline.
 - Avoid: A frame with a blink or motion blur; pick a clean one.
-- Sound: `shutter`
+- Sound effect, only if asked for: `shutter`
 
 | Setting | Default | Range | |
 |---|---|---|---|
@@ -225,7 +225,7 @@ The same instant fires again and again, tighter each time.
 
 - Use: A drum fill, a word, a trick landing.
 - Avoid: Long repeats; keep the slice under a quarter second.
-- Sound: `glitch`
+- Sound effect, only if asked for: `glitch`
 
 | Setting | Default | Range | |
 |---|---|---|---|
@@ -239,7 +239,7 @@ Hit rewind: the shot spools backwards through a dirty tape deck.
 
 - Use: 'Let me explain', undoing something, replays.
 - Avoid: Serious drama.
-- Sound: `rewind`
+- Sound effect, only if asked for: `rewind`
 
 | Setting | Default | Range | |
 |---|---|---|---|
@@ -283,7 +283,7 @@ A fast zoom that overshoots, settles and holds.
 
 - Use: Comedy, reactions, a detail the viewer must see.
 - Avoid: More than once a scene.
-- Sound: `whoosh`
+- Sound effect, only if asked for: `whoosh`
 
 | Setting | Default | Range | |
 |---|---|---|---|
@@ -300,7 +300,7 @@ The camera takes the hit: a hard kick that dies away.
 
 - Use: Punches, landings, explosions, bass drops.
 - Avoid: Without something on screen that causes it.
-- Sound: `impact`
+- Sound effect, only if asked for: `impact`
 
 | Setting | Default | Range | |
 |---|---|---|---|
@@ -339,7 +339,7 @@ The horizon tips over and stays wrong.
 
 - Use: Villains, panic, something turning bad.
 - Avoid: A story where nothing is wrong.
-- Sound: `sub-drop`
+- Sound effect, only if asked for: `sub-drop`
 
 | Setting | Default | Range | |
 |---|---|---|---|

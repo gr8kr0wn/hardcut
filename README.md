@@ -68,7 +68,7 @@ Every setting is in [recipes.md](skills/hardcut/references/recipes.md).
 
 - **Motion blur is simulated, not faked.** Whips, rolls and zooms are averaged along the camera's path while a virtual shutter is open.
 - **Slow motion invents the missing frames** with optical flow, and falls back to a blend where it cannot trust the motion.
-- **Sound lands with the picture.** Nine effects, synthesised in code, so there is nothing to license. Their peaks sit on the cut.
+- **Your soundtrack stays yours.** Nothing is added to it. If you want effects, `--sfx` turns on nine synthesised ones that peak on the cut.
 - **It cuts to music.** Beat detection trims shots so cuts land on the grid. Shots only get shorter, never stretched.
 - **Editors keep control.** `--handoff` writes ProRes moves, sound stems, a `.cube` and an XML timeline.
 - **It knows when to stop.** Each recipe says what to avoid it with, and the skill tells the agent to leave most cuts plain.
@@ -131,4 +131,4 @@ Tests pick it up by themselves: `pip install . pytest && pytest`. Then run `pyth
 MIT licensed. Demo footage, cropped and edited: [Charge](https://studio.blender.org/projects/charge/) and
 [Sprite Fright](https://studio.blender.org/projects/sprite-fright/), Blender Foundation,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The Blender Foundation is not involved with this project.
-The reel's music and sound effects are synthesised in code.
+The reel's music is synthesised in code.

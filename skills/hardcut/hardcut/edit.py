@@ -30,8 +30,14 @@ def seconds(v, name="time"):
         raise HardcutError(f"{name}: cannot read {v!r} as a time. Use seconds or m:ss.") from None
 
 
+def effect(r, opts, everywhere):
+    """The sound a move makes: none, unless the plan asks for effects or this move does."""
+    want = opts.get("sfx", everywhere)
+    return r.sound if want is True else want or None
+
+
 def spec(x, kind):
-    """'whip-pan' or {'id': 'whip-pan', 'frames': 20, 'sfx': false} -> (recipe, settings, options)."""
+    """'whip-pan' or {'id': 'whip-pan', 'frames': 20, 'sfx': true} -> (recipe, settings, options)."""
     if isinstance(x, str):
         x = {"id": x}
     if not isinstance(x, dict) or "id" not in x:
@@ -45,7 +51,7 @@ def spec(x, kind):
 
 
 class Clip:
-    def __init__(self, i, d, fps, size, base, tmp, grid=None, lead=0.0):
+    def __init__(self, i, d, fps, size, base, tmp, grid=None, lead=0.0, sfx_on=False):
         extra = set(d) - CLIP_KEYS
         if extra:
             raise HardcutError(f"clip {i + 1}: unknown key {', '.join(sorted(extra))}. Known: {', '.join(sorted(CLIP_KEYS))}")
@@ -85,12 +91,11 @@ class Clip:
         self.n = len(self.map.pos) if self.map else self.src_n
         self.beats = [seconds(b) for b in d.get("beats", [])]
         for r, p, o, at in ([self.speed] if self.speed else []) + self.moves:
-            if o.get("sfx", r.sound) and o.get("sfx", True) is not False:
-                name = r.sound if o.get("sfx", True) is True else o["sfx"]
-                if name:
-                    span = p.get("attack", 0) if r.kind == "camera" else 0
-                    t = self.out_time(at) if r.kind == "speed" else at
-                    self.hits.append((t + span * r.sound_at, name))
+            name = effect(r, o, sfx_on)
+            if name:
+                span = p.get("attack", 0) if r.kind == "camera" else 0
+                t = self.out_time(at) if r.kind == "speed" else at
+                self.hits.append((t + span * r.sound_at, name))
 
     def _focus(self, f):
         """0.3, or [[0, 0.3], [1.5, 0.6]] to follow a subject. Seconds count from the clip's in point."""
@@ -201,8 +206,9 @@ class Edit:
         if plan.get("look"):
             r, p, _ = spec(plan["look"], "look")
             self.look = (r, p)
-        self.sfx_level = plan.get("sfx", 1)
-        self.sfx_level = 0.0 if self.sfx_level is False else 1.0 if self.sfx_level is True else float(self.sfx_level)
+        # effects are opt-in: true or a level for every move, or "sfx" on a single one. Otherwise nothing is added.
+        level = float(plan.get("sfx") or 0)
+        self.sfx_on, self.sfx_level = level > 0, level or 1.0
         self.volume = float(plan.get("volume", 1))
         self.music = None
         if plan.get("music"):
@@ -224,7 +230,7 @@ class Edit:
             self.grid = beatlib.find(self.music["src"])
         leads = [0.0] + [self._window(j)[0] / 2 / float(self.fps) if c and c[0].mode == "overlap" else 0.0
                          for j, c in enumerate(self.cuts)]
-        self.clips = [Clip(i, c, self.fps, self.size, base, tmp, self.grid, leads[i]) for i, c in enumerate(raw)]
+        self.clips = [Clip(i, c, self.fps, self.size, base, tmp, self.grid, leads[i], self.sfx_on) for i, c in enumerate(raw)]
         if plan.get("snap"):
             self._snap(raw, tmp, max(1, int(plan["snap"])))
         self._layout()
@@ -343,8 +349,7 @@ class Edit:
                 s, peak = sfx.make(name, i * 7 + h)
                 self._place(fx, s, self.starts[i] / f + t - peak)
         for q, (t0, m, (r, p, o)) in enumerate(self.spans):
-            name = o.get("sfx", True)
-            name = r.sound if name is True else name
+            name = effect(r, o, self.sfx_on)
             if name:
                 s, peak = sfx.make(name, q)
                 self._place(fx, s, (t0 + m * r.sound_at) / f - peak)
@@ -383,9 +388,11 @@ class Edit:
 
 
 def limit(x, ceiling=.89):
-    """Leave quiet mixes untouched; round off only what would clip."""
+    """Leave the mix untouched unless it would clip, then round off its peaks."""
     knee = .7
     a = np.abs(x)
+    if not a.size or a.max() <= .99:
+        return x.astype(np.float32)
     over = knee + (ceiling - knee) * np.tanh((a - knee) / (ceiling - knee))
     return np.where(a > knee, np.sign(x) * over, x).astype(np.float32)
 

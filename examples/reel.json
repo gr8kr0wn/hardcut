@@ -1,4 +1,4 @@
-{"fps":24,"size":[1920,1080],"look":{"id":"print-film","grain":0.35,"strength":0.8},"snap":1,"volume":0,"sfx":0.75,
+{"fps":24,"size":[1920,1080],"look":{"id":"print-film","grain":0.35,"strength":0.8},"snap":1,"volume":0,
 "music":{"src":"beat.wav","volume":0.62,"in":0},"output":"out/reel.mp4",
 "clips":[
 {"src":"footage/charge.mp4","in":44.05,"out":45.9,"fx":[{"id":"slow-push","zoom":1.16}]},

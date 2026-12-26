@@ -63,8 +63,8 @@ def deliver(path, preset):
 def run(plan, a, base="."):
     if a.look:
         plan["look"] = a.look
-    if a.no_sfx:
-        plan["sfx"] = False
+    if a.sfx:
+        plan["sfx"] = plan.get("sfx") or True
     out = a.output or plan.get("output")
     if not out:
         raise HardcutError("Say where to write it: -o out.mp4")
@@ -112,7 +112,7 @@ def main(argv=None):
     def out_flags(p):
         p.add_argument("-o", "--output")
         p.add_argument("--look", help="grade the result with a look")
-        p.add_argument("--no-sfx", action="store_true", help="leave the sound effects out")
+        p.add_argument("--sfx", action="store_true", help="add sound effects to the moves (off unless asked for)")
         p.add_argument("--preview", action="store_true", help="half size, rough encode, fast")
         p.add_argument("--handoff", metavar="DIR", help="also write ProRes moves, stems, LUT and a Premiere/Resolve timeline")
         p.add_argument("--deliver", metavar="PRESET", help="finish with ffmpeg-skill: youtube, reels, tiktok, x ...")

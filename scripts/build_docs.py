@@ -33,7 +33,7 @@ def reference():
         for i in (x for x in ITEMS if x["kind"] == k):
             out.append(f"\n### {i['id']}\n\n{i['does']}\n\n- Use: {i['use']}\n- Avoid: {i['avoid']}")
             if i["sound"]:
-                out.append(f"- Sound: `{i['sound']}`")
+                out.append(f"- Sound effect, only if asked for: `{i['sound']}`")
             out.append("\n| Setting | Default | Range | |\n|---|---|---|---|")
             for n, s in i["settings"].items():
                 r = ", ".join(s["choices"]) if "choices" in s else f"{s['min']:g} to {s['max']:g}"
