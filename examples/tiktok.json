@@ -1,0 +1,313 @@
+{
+ "size": [
+  1080,
+  1920
+ ],
+ "fps": 60,
+ "volume": 0,
+ "snap": 2,
+ "music": {
+  "src": "song.mp3",
+  "in": 5.813,
+  "volume": 0.9,
+  "fade": 0.7
+ },
+ "look": {
+  "id": "neon-night",
+  "strength": 0.45,
+  "grain": 0.3
+ },
+ "clips": [
+  {
+   "src": "footage/charge.mp4",
+   "in": 59.34,
+   "out": 60.6,
+   "focus": 0.44,
+   "fx": [
+    {
+     "id": "velocity",
+     "fast": 1,
+     "slow": 0.72,
+     "decay": 0.05,
+     "beat": 4
+    },
+    {
+     "id": "slow-push",
+     "zoom": 1.12,
+     "x": 0.45,
+     "y": 0.3
+    }
+   ]
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 60.88,
+   "out": 61.93,
+   "focus": 0.52,
+   "fx": [
+    {
+     "id": "velocity",
+     "fast": 1,
+     "slow": 0.68,
+     "decay": 0.05,
+     "beat": 4
+    },
+    {
+     "id": "slow-push",
+     "zoom": 1.2,
+     "y": 0.75
+    }
+   ]
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 61.97,
+   "out": 63.86,
+   "focus": 0.46,
+   "fx": [
+    {
+     "id": "velocity",
+     "fast": 1,
+     "slow": 0.62,
+     "decay": 0.05,
+     "beat": 4
+    },
+    {
+     "id": "slow-push",
+     "zoom": 1.45,
+     "x": 0.62,
+     "y": 0.3
+    }
+   ]
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 116.5,
+   "out": 117.2,
+   "focus": 0.46,
+   "fx": [
+    {
+     "id": "velocity",
+     "beat": 0.7135
+    },
+    {
+     "id": "impact-shake",
+     "at": 0,
+     "power": 1.8
+    }
+   ]
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 80.33,
+   "out": 81.6,
+   "focus": 0.55,
+   "fx": [
+    {
+     "id": "velocity",
+     "beat": 0.7135
+    }
+   ]
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 85.8,
+   "out": 86.45,
+   "focus": 0.48,
+   "fx": [
+    {
+     "id": "velocity",
+     "beat": 0.7135,
+     "slow": 0.22,
+     "fast": 2.4
+    },
+    {
+     "id": "impact-shake",
+     "at": 0,
+     "power": 0.9
+    }
+   ]
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 106.93,
+   "out": 107.57,
+   "focus": 0.44,
+   "fx": [
+    {
+     "id": "velocity",
+     "beat": 0.7135
+    }
+   ]
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 99.05,
+   "out": 99.72,
+   "focus": 0.48,
+   "fx": [
+    {
+     "id": "velocity",
+     "beat": 0.7135
+    },
+    {
+     "id": "punch-in",
+     "at": 0.3567685393258427,
+     "zoom": 1.2,
+     "y": 0.3
+    }
+   ]
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 111.12,
+   "out": 111.78,
+   "focus": [
+    [
+     0,
+     0.39
+    ],
+    [
+     0.6,
+     0.42
+    ]
+   ],
+   "fx": [
+    {
+     "id": "velocity",
+     "beat": 0.7135
+    }
+   ]
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 75.1,
+   "out": 76.3,
+   "focus": 0.57,
+   "fx": [
+    {
+     "id": "velocity",
+     "beat": 0.7135
+    }
+   ]
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 102.42,
+   "out": 104.9,
+   "focus": [
+    [
+     0,
+     0.44
+    ],
+    [
+     1.0,
+     0.46
+    ],
+    [
+     2.0,
+     0.5
+    ]
+   ],
+   "fx": [
+    {
+     "id": "velocity",
+     "beat": 0.7135
+    },
+    {
+     "id": "echo-trail",
+     "at": 0,
+     "length": 3,
+     "decay": 0.72
+    }
+   ]
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 122.5,
+   "out": 123.2,
+   "focus": 0.52,
+   "fx": [
+    {
+     "id": "velocity",
+     "beat": 0.7135
+    }
+   ]
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 123.47,
+   "out": 124.72,
+   "focus": 0.55,
+   "fx": [
+    {
+     "id": "velocity",
+     "beat": 0.7135
+    }
+   ]
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 125.309,
+   "out": 127.77,
+   "focus": 0.44,
+   "fx": [
+    {
+     "id": "velocity",
+     "slow": 0.42,
+     "beat": 0.7135
+    },
+    {
+     "id": "impact-shake",
+     "at": 1.727,
+     "power": 1.4
+    }
+   ]
+  }
+ ],
+ "cuts": [
+  null,
+  null,
+  {
+   "id": "flash-frame",
+   "frames": 20
+  },
+  {
+   "id": "whip-pan",
+   "frames": 26
+  },
+  {
+   "id": "flash-frame",
+   "frames": 10,
+   "power": 0.5
+  },
+  null,
+  {
+   "id": "glitch-cut",
+   "frames": 24
+  },
+  {
+   "id": "crash-zoom",
+   "frames": 26
+  },
+  {
+   "id": "flash-frame",
+   "frames": 10,
+   "power": 0.6
+  },
+  {
+   "id": "whip-pan",
+   "direction": "up",
+   "frames": 30
+  },
+  {
+   "id": "lens-warp",
+   "frames": 30
+  },
+  null,
+  {
+   "id": "shockwave",
+   "frames": 36
+  }
+ ]
+}

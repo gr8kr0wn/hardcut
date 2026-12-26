@@ -73,6 +73,14 @@ Every setting is in [recipes.md](skills/hardcut/references/recipes.md).
 - **Editors keep control.** `--handoff` writes ProRes moves, sound stems, a `.cube` and an XML timeline.
 - **It knows when to stop.** Each recipe says what to avoid it with, and the skill tells the agent to leave most cuts plain.
 
+## A TikTok edit, start to finish
+
+<p align="center"><img src="docs/media/tiktok.webp" alt="Vertical velocity edit of a robot fight, silent preview" width="270"></p>
+
+Speed bursts on every kick, crops that follow the subject, real 60 fps slow motion. The whole edit is
+[one plan](examples/tiktok.json). The preview is silent because the song is not ours to share: [bring your own](examples/README.md).
+It contains flashing images.
+
 ## Use it yourself
 
 ```bash
