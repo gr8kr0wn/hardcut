@@ -1,12 +1,12 @@
 <h1 align="center">HARDCUT</h1>
-<p align="center"><b>34 pro video editing moves your AI agent can call by name.</b><br>Real footage in. Finished edit, or a Premiere / Resolve timeline, out. Runs on your machine.</p>
+<p align="center"><b>Your AI agent, but it can actually edit video.</b><br>It watches the footage, cuts to the music, layers and animates, then reviews its own work.<br>Finished edit, or a Premiere / Resolve timeline, out. No GPU.</p>
 
-<p align="center"><a href="docs/media/reel.mp4"><img src="docs/media/hero.webp" alt="Reel cut with HARDCUT: a robot, a whip pan, a glitch cut and a film burn" width="100%"></a></p>
+<p align="center"><a href="docs/media/teaser.mp4"><img src="docs/media/teaser.webp" alt="Teaser: battery at two percent, a robot, a split screen, and a title filled with fire" width="100%"></a></p>
 
-<p align="center"><a href="docs/media/reel.mp4">Watch the reel with sound</a> (contains flashing images). It is one <a href="examples/reel.json">JSON file</a>, cut to the beat automatically.</p>
+<p align="center"><a href="docs/media/teaser.mp4">Watch it with sound</a> (contains flashing images). An agent picked every shot from a contact sheet. The whole edit is <a href="examples/teaser.json">one JSON file</a>.</p>
 
-Agents can already trim, caption and export. What they make still looks like nobody edited it. HARDCUT gives them the moves an editor
-would reach for, and the judgement about when not to.
+Agents can already trim, caption and export. What they make still looks like nobody edited it. HARDCUT gives them what an editor has:
+eyes, a timeline, 34 signature moves, and the judgement about when not to use them.
 
 ```
 You:    Cut these five clips to track.mp3. Slow motion when he lands. Give me the Premiere timeline too.
@@ -18,13 +18,36 @@ Agent:  Previewed it. Hero ramp at 0:06 on the landing, whip pans at 0:03 and 0:
 
 ```bash
 npx skills add gr8kr0wn/hardcut                    # Claude Code, Codex, Cursor and others
-pip install numpy opencv-python-headless
+pip install numpy opencv-python-headless pillow
 ```
 
 As a Claude Code plugin: `/plugin marketplace add gr8kr0wn/hardcut`, then `/plugin install hardcut@hardcut`.
 As a command line tool: `pip install git+https://github.com/gr8kr0wn/hardcut`.
 
 Needs FFmpeg 5+ and Python 3.10+. No GPU, no API key, no upload.
+
+## How an agent edits with it
+
+1. **`hardcut watch *.mp4`** finds every shot and its busiest moment, notes movement, light and subject, and makes contact sheets.
+   Three minutes of 1080p film: 88 shots in about half a minute on two cores.
+2. **`hardcut beats track.mp3`** gives the beat grid, the quiet and loud parts, and the drops.
+3. **It writes a plan:** clips, cuts, moves, and layers with keyframes. Times can say `"beat 8"` or `"clip 3 end - 0.2"`.
+4. **`hardcut edit plan.json --preview --review rv`** renders fast, then looks for faults: a stray shot flashing beside a cut, text nobody
+   has time to read, text under TikTok's buttons, poor contrast, black or frozen frames, too many flashes. It fixes the plan and goes again.
+
+## Layers and keyframes
+
+Video, images, text, shapes and adjustment layers, stacked over the cut. Ten blend modes, masks, 3D tilt, motion blur, per-shot colour, nested
+edits, custom speed curves, footage inside text, text that lands word by word on the beat, and values that follow the bass.
+
+```json
+{"text": "TWO *PERCENT* LEFT", "font": "anton", "size": 0.2, "start": "beat 2", "end": "clip 1 end",
+ "animate": {"in": "reveal", "by": "word", "stagger": "beat"}},
+{"src": "fire.mp4", "matte": {"text": "HARDCUT", "font": "anton", "size": 0.5}},
+{"src": "robot.mp4", "mask": {"w": 0.3, "radius": 0.02}, "y": [[0, 1.6], [0.45, 0.5, "snappy"]]}
+```
+
+Everything is in [layers.md](skills/hardcut/references/layers.md).
 
 ## The moves
 
@@ -77,9 +100,9 @@ Every setting is in [recipes.md](skills/hardcut/references/recipes.md).
 
 <p align="center"><img src="docs/media/tiktok.webp" alt="Vertical velocity edit of a robot fight, silent preview" width="270"></p>
 
-Speed bursts on every kick, crops that follow the subject, real 60 fps slow motion. The whole edit is
+Words land in the silence before the drop, the explosion lands on it, speed bursts on every kick, and the last frame loops into the first. The whole edit is
 [one plan](examples/tiktok.json). The preview is silent because the song is not ours to share: [bring your own](examples/README.md).
-It contains flashing images.
+It contains flashing images. And [the first reel](docs/media/reel.mp4), all signature moves, is [here](examples/reel.json).
 
 ## Use it yourself
 
@@ -111,10 +134,13 @@ It is a separate project with its own MIT licence, and none of its code is copie
 
 ## Honest limits
 
-- It works at one shot's level. Story, pacing and taste still need you or a good brief.
+- Taste is the agent's, not the tool's. `review` measures faults; it cannot tell you the edit is boring. A good brief helps a lot.
+- It cannot cut a person out of their background or track a face yet. `watch` guesses where the subject is from movement and detail.
+- Upscaling, generated shots and AI voices are not here. It would need a GPU or a paid service.
 - It renders on the CPU. The 21-second 1080p reel, with its editor package, took just under four minutes on two cores.
 - Optical-flow slow motion can smear where things cross in front of each other. Below 0.2x, look before you ship.
 - HDR and log footage must be converted to Rec.709 first. HDR is refused with a message; log cannot be detected.
+- Adjustment layers do not travel to Premiere or Resolve; other layers arrive as transparent ProRes.
 - The timeline is checked with OpenTimelineIO. If your version of Premiere or Resolve disagrees, please open an issue.
 
 ## Add a recipe
@@ -139,4 +165,5 @@ Tests pick it up by themselves: `pip install . pytest && pytest`. Then run `pyth
 MIT licensed. Demo footage, cropped and edited: [Charge](https://studio.blender.org/projects/charge/) and
 [Sprite Fright](https://studio.blender.org/projects/sprite-fright/), Blender Foundation,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The Blender Foundation is not involved with this project.
-The reel's music is synthesised in code.
+The music is synthesised in code. [Anton](https://github.com/googlefonts/AntonFont) and
+[Montserrat](https://github.com/JulietaUla/Montserrat) are bundled under the SIL Open Font License.

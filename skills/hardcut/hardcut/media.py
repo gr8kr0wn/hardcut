@@ -43,7 +43,11 @@ def probe(path):
         if not fps:
             fps = Fraction(v["r_frame_rate"])
         dur = float(v.get("duration") or out["duration"])
+        pix = v.get("pix_fmt", "")
+        tagged = str(v.get("tags", {}).get("alpha_mode", v.get("tags", {}).get("ALPHA_MODE", ""))) == "1"     # WebM
         out.update(width=w, height=h, fps=fps, duration=dur, rotated=bool(rot), codec=v.get("codec_name"),
+                   alpha=tagged or pix.startswith(("yuva", "rgba", "bgra", "argb", "abgr", "gbrap", "ya8", "ya16", "pal8")),
+                   vpx=tagged and v.get("codec_name"),
                    transfer=v.get("color_transfer", "unknown"),
                    matrix={"smpte170m": "bt601", "bt470bg": "bt601", "bt709": "bt709"}.get(
                        v.get("color_space"), "bt709" if h >= 720 or w >= 1280 else "bt601"))
@@ -91,8 +95,32 @@ def read_frames(info, start, count, size, fps, focus=None, skip=0.0):
                 raise HardcutError(f"No frames in {info['path']} at {start:.2f}s. It is {info['duration']:.2f}s long.")
             yield last          # a container can run a frame short of its stated length
     finally:
+        p.kill()                # first, or ffmpeg complains about the closed pipe
         p.stdout.close()
-        p.terminate()
+        p.wait()
+
+
+def read_layer(info, start, count, size, fps, speed=1.0, crop=False, focus=.5):
+    """Yield up to `count` straight-alpha RGBA frames of exactly `size` pixels, repeating the last one if the file ends."""
+    w, h = size
+    fit = f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos+accurate_rnd:in_color_matrix={info['matrix']}," \
+          f"crop={w}:{h}:x=(iw-ow)*{focus}" if crop else f"scale={w}:{h}:flags=lanczos+accurate_rnd:in_color_matrix={info['matrix']}"
+    dec = ["-c:v", {"vp8": "libvpx", "vp9": "libvpx-vp9"}[info["vpx"]]] if info["vpx"] in ("vp8", "vp9") else []
+    p = subprocess.Popen([need("ffmpeg"), "-v", "error", *dec, "-ss", f"{max(0, start):.6f}", "-i", info["path"], "-an", "-vf",
+                          f"setpts=(PTS-STARTPTS)/{speed},fps={fps},{fit},format=rgba", "-frames:v", str(count), "-f", "rawvideo", "-"],
+                         stdout=subprocess.PIPE)
+    last = None
+    try:
+        for _ in range(count):
+            buf = p.stdout.read(w * h * 4)
+            if len(buf) == w * h * 4:
+                last = np.frombuffer(buf, np.uint8).reshape(h, w, 4)
+            elif last is None:
+                raise HardcutError(f"No frames in {info['path']} at {start:.2f}s. It is {info['duration']:.2f}s long.")
+            yield last
+    finally:
+        p.kill()                # first, or ffmpeg complains about the closed pipe
+        p.stdout.close()
         p.wait()
 
 
@@ -114,7 +142,7 @@ def write_wav(path, audio):
 
 
 class Writer:
-    """Pipe RGB frames to a file. codec: h264 | prores."""
+    """Pipe RGB frames to a file. codec: h264 | prores | prores4444, which takes straight RGBA."""
 
     def __init__(self, path, size, fps, codec="h264", lut=None, strength=1.0, crf=17, fast=False):
         w, h = size
@@ -127,14 +155,14 @@ class Writer:
             else:
                 chain.append(f"format=gbrpf32le,split[x][y];[y]lut3d=file='{esc}':interp=tetrahedral[z];"
                              f"[x][z]blend=all_mode=normal:all_opacity={1 - strength:.3f}")
-        pix = "yuv420p" if codec == "h264" else "yuv422p10le"
+        pix = {"h264": "yuv420p", "prores": "yuv422p10le", "prores4444": "yuva444p10le"}[codec]
         chain.append(f"scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format={pix}")
         enc = (["-c:v", "libx264", "-crf", str(crf), "-preset", "ultrafast" if fast else "medium",
                 "-movflags", "+faststart"] if codec == "h264" else
-               ["-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0"])
+               ["-c:v", "prores_ks", "-profile:v", "4" if codec == "prores4444" else "3", "-vendor", "apl0"])
         self.err = tempfile.TemporaryFile()
         self.p = subprocess.Popen(
-            [need("ffmpeg"), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps),
+            [need("ffmpeg"), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba" if codec == "prores4444" else "rgb24", "-s", f"{w}x{h}", "-r", str(fps),
              "-i", "-", "-filter_complex", ",".join(chain), *enc, "-colorspace", "bt709", "-color_primaries", "bt709",
              "-color_trc", "bt709", "-color_range", "tv", path], stdin=subprocess.PIPE, stderr=self.err)
 

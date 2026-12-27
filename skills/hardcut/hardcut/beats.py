@@ -55,5 +55,38 @@ def find(path, limit=600):
     beats = (np.arange(first, m, per) * hop + n * .77) / SR         # an attack shows before the window is centred on it
     # how much of the attack energy sits on the grid; 0 is noise
     on = max(grid) / (flux.mean() + 1e-9)
-    return {"bpm": round(float(bpm), 2), "beats": [round(max(0.0, float(b)), 3) for b in beats if -.02 <= b < info["duration"]],
-            "confidence": round(float(min(1, on / 8)), 2)}
+    out = [round(max(0.0, float(b)), 3) for b in beats if -.02 <= b < info["duration"]]
+    return {"bpm": round(float(bpm), 2), "beats": out, "confidence": round(float(min(1, on / 8)), 2), **shape(mag, f, hop, out)}
+
+
+def shape(mag, f, hop, beats):
+    """The song's quiet and loud stretches, and its drops: where the bass comes in hard and stays."""
+    if len(beats) < 9:
+        return {"sections": [], "drops": []}
+    power = mag ** 2
+    low, full = power[:, (f >= 30) & (f < 150)].mean(1), power.mean(1)
+    edge = [min(len(low) - 1, int(b * SR / hop)) for b in beats]
+    per = lambda x: np.array([x[a:max(a + 1, b)].mean() for a, b in zip(edge, edge[1:])]) ** .5         # noqa: E731
+    bass, loud = per(low), per(full)
+    bass, loud = bass / (np.percentile(bass, 90) + 1e-9), loud / (np.percentile(loud, 90) + 1e-9)
+    drops = []
+    for i in range(4, len(bass) - 4):
+        before, after = np.sort(bass[i - 4:i])[:3].mean(), bass[i:i + 8]
+        if bass[i] > .5 and after.min() > .3 and before < .45 * after.mean() and bass[i] > 1.6 * bass[i - 1] and (not drops or i - drops[-1] > 8):
+            drops.append(i)
+    # half-bars smoothed, then split into silent, quiet, mid and loud
+    k = np.array([np.median(loud[max(0, i - 1):i + 2]) for i in range(len(loud))])
+    level = np.digitize(k, [.08, .3, .7])
+    sections, a = [], 0
+    for i in range(1, len(level) + 1):
+        if i == len(level) or level[i] != level[a]:
+            if i - a < 3 and sections:
+                sections[-1]["to"] = beats[i]
+            else:
+                name = ("silent", "quiet", "mid", "loud")[level[a]]
+                if sections and sections[-1]["level"] == name:
+                    sections[-1]["to"] = beats[i]
+                else:
+                    sections.append({"from": beats[a], "to": beats[i], "level": name})
+            a = i
+    return {"sections": sections, "drops": [beats[i] for i in drops]}

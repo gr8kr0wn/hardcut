@@ -1,0 +1,523 @@
+"""Layers: pictures, video, text, shapes and adjustments stacked over the cut, each with keyframes, a mask and a blend mode."""
+import math
+import os
+
+import cv2
+import numpy as np
+from PIL import Image, ImageCms, ImageOps
+
+from . import looks
+from .fx import clamp, vignette
+from .keys import Track
+from .media import HardcutError, probe, read_layer
+from .text import Text, colour
+
+STILLS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
+# name: low, high, rest value
+MOTION = {"x": (-3, 4, .5), "y": (-3, 4, .5), "scale": (0, 20, 1), "rotate": (-7200, 7200, 0), "tilt": (-89, 89, 0),
+          "turn": (-7200, 7200, 0), "opacity": (0, 1, 1), "blur": (0, .5, 0)}
+TUNE = {"exposure": (-6, 6, 0), "contrast": (0, 4, 1), "saturation": (0, 4, 1), "temperature": (-1, 1, 0),
+        "tint": (-1, 1, 0), "vignette": (0, 1, 0)}
+MASK = {"x": (-3, 4, .5), "y": (-3, 4, .5), "w": (0, 6, 1), "h": (0, 6, 1), "radius": (0, 1, 0), "rotate": (-7200, 7200, 0),
+        "feather": (0, 1, 0), "progress": (0, 1, 1), "angle": (-360, 360, 0), "opacity": (0, 1, 1)}
+COMMON = {"start", "end", "dur", "blend", "mask", "matte", "shadow", "glow", "look", "graded", "anchor", "motion_blur", "name",
+          *MOTION, *TUNE}
+BLENDS = {
+    "normal": None,
+    "add": lambda b, s: b + s,
+    "screen": lambda b, s: 1 - (1 - b) * (1 - s),
+    "lighten": np.maximum,
+    "multiply": lambda b, s: b * s,
+    "darken": np.minimum,
+    "overlay": lambda b, s: np.where(b < .5, 2 * b * s, 1 - 2 * (1 - b) * (1 - s)),
+    "soft-light": lambda b, s: b + (2 * s - 1) * np.where(s < .5, b - b * b, np.sqrt(b) - b),
+    "hard-light": lambda b, s: np.where(s < .5, 2 * b * s, 1 - 2 * (1 - b) * (1 - s)),
+    "difference": lambda b, s: np.abs(b - s),
+}
+
+
+def tracks(d, table, name, **kw):
+    return {k: Track(d[k], f"{name} {k}", lo, hi, **kw) for k, (lo, hi, _) in table.items() if k in d}
+
+
+def tune(img, v):
+    """Colour on a uint8 RGB frame. v: the TUNE settings that are in use."""
+    if v.get("exposure") or v.get("contrast", 1) != 1 or v.get("temperature") or v.get("tint"):
+        x = np.arange(256, dtype=np.float32) / 255
+        temp, tint = v.get("temperature", 0) * .22, v.get("tint", 0) * .15
+        lut = []
+        for g in (1 + temp + tint / 2, 1 - tint, 1 - temp + tint / 2):              # tint: + magenta, - green
+            y = np.power(np.power(x, 2.2) * 2 ** v.get("exposure", 0) * g, 1 / 2.2)     # light adds up in linear
+            y = np.where(y > .8, .8 + .2 * np.tanh((y - .8) / .2), y) if v.get("exposure", 0) > 0 else y
+            lut.append((y - .42) * v.get("contrast", 1) + .42)
+        img = cv2.LUT(img, np.clip(np.stack(lut, -1)[None] * 255 + .5, 0, 255).astype(np.uint8))
+    s = v.get("saturation", 1)
+    if s != 1:
+        w = np.float32([[.2126, .7152, .0722]] * 3)
+        img = cv2.transform(img, w * (1 - s) + np.eye(3, dtype=np.float32) * s)
+    if v.get("vignette"):
+        img = vignette(img, v["vignette"])
+    return img
+
+
+def shape_map(kind, w, h, v, unit):
+    """Float mask of w x h pixels. Places are shares of the box, lengths shares of `unit`."""
+    y, x = np.ogrid[0:h, 0:w]
+    x, y = (x + .5).astype(np.float32), (y + .5).astype(np.float32)
+    soft = max(1.0, v["feather"] * unit)
+    if kind == "wipe":
+        a = math.radians(v["angle"])
+        c, s = math.cos(a), math.sin(a)
+        half = (abs(c) * w + abs(s) * h) / 2
+        d = (x - w / 2) * c + (y - h / 2) * s
+        edge = -half - soft / 2 + (2 * half + soft) * v["progress"]
+        return np.clip((edge - d) / soft + .5, 0, 1).astype(np.float32)
+    a = math.radians(v["rotate"])
+    c, s = math.cos(a), math.sin(a)
+    dx, dy = x - v["x"] * w, y - v["y"] * h
+    px, py = np.abs(dx * c + dy * s), np.abs(dy * c - dx * s)
+    hw, hh = v["w"] * w / 2, v["h"] * h / 2
+    if min(hw, hh) < .25:
+        return np.zeros((h, w), np.float32)
+    if kind == "ellipse":
+        k = np.hypot(px / hw, py / hh)
+        g = np.hypot(px / hw ** 2, py / hh ** 2)
+        d = np.where(g > 1e-9, k * (k - 1) / np.maximum(g, 1e-9), -min(hw, hh))
+    else:
+        r = min(v["radius"] * unit, hw, hh)
+        qx, qy = px - hw + r, py - hh + r
+        d = np.hypot(np.maximum(qx, 0), np.maximum(qy, 0)) + np.minimum(np.maximum(qx, qy), 0) - r
+    m = np.clip(.5 - d / soft, 0, 1)
+    return (m * m * (3 - 2 * m) if soft > 2 else m).astype(np.float32)
+
+
+class Mask:
+    def __init__(self, d, name, kw):
+        d = {"shape": d} if isinstance(d, str) else dict(d)
+        self.kind, self.invert, self.space = d.pop("shape", "rect"), d.pop("invert", False), d.pop("space", "layer")
+        if self.kind not in ("rect", "ellipse", "wipe") or self.space not in ("layer", "frame"):
+            raise HardcutError(f"{name} mask: shape is rect, ellipse or wipe, and space is layer or frame.")
+        if set(d) - set(MASK):
+            raise HardcutError(f"{name} mask has no setting {', '.join(sorted(set(d) - set(MASK)))}. Known: {', '.join(MASK)}")
+        self.t = tracks(d, MASK, f"{name} mask", **kw)
+        self.memo = (None, None)
+
+    def map(self, w, h, t, unit):
+        v = {k: self.t[k](t) if k in self.t else rest for k, (_, _, rest) in MASK.items()}
+        key = (w, h, tuple(round(x, 5) for x in v.values()))
+        if self.memo[0] != key:
+            m = shape_map(self.kind, w, h, v, unit)
+            self.memo = (key, (1 - m if self.invert else m) * v["opacity"])
+        return self.memo[1]
+
+
+def over(base, x0, y0, spr, mode="normal"):
+    """Put premultiplied float RGBA on a uint8 frame, in place."""
+    h, w = spr.shape[:2]
+    dst = base[y0:y0 + h, x0:x0 + w]
+    a = spr[..., 3:]
+    if mode == "normal":
+        out = dst * (1 - a) + spr[..., :3] * 255
+    else:
+        b = dst.astype(np.float32) / 255
+        s = spr[..., :3] / np.maximum(a, 1e-4)
+        out = (b + (np.clip(BLENDS[mode](b, np.clip(s, 0, 1)), 0, 1) - b) * a) * 255
+    dst[:] = np.clip(out + .5, 0, 255).astype(np.uint8)
+
+
+def load_still(path):
+    try:
+        im = ImageOps.exif_transpose(Image.open(path))
+        icc = im.info.get("icc_profile")
+        alpha = im.convert("RGBA").getchannel("A") if im.mode in ("RGBA", "LA", "PA", "P") else None
+        if icc and im.mode in ("RGB", "RGBA"):
+            import io
+            im = ImageCms.profileToProfile(im.convert("RGB"), ImageCms.ImageCmsProfile(io.BytesIO(icc)),
+                                           ImageCms.createProfile("sRGB"))
+        im = im.convert("RGB")
+    except (OSError, ImageCms.PyCMSError, ValueError) as e:
+        raise HardcutError(f"Cannot read the image {path}: {e}") from None
+    rgb = np.asarray(im)
+    a = np.asarray(alpha) if alpha is not None else np.full(rgb.shape[:2], 255, np.uint8)
+    return np.dstack([rgb, a])
+
+
+class Layer:
+    """One layer. `draw` puts it on a frame; `sprite` gives the layer alone."""
+
+    def __init__(self, i, d, ed, parent=None):
+        if not isinstance(d, dict):
+            raise HardcutError(f"layer {i + 1}: expected an object, got {d!r}")
+        self.d, self.ed = d, ed
+        self.name = f"layer {i + 1}" + (f" ({d['name']})" if d.get("name") else "") + (" matte" if parent else "")
+        kinds = [k for k in ("src", "text", "shape", "adjust") if k in d]
+        if len(kinds) != 1:
+            raise HardcutError(f"{self.name}: needs exactly one of src, text, shape or adjust.")
+        self.kind = kinds[0]
+        own = {"src": {"src", "in", "speed", "loop", "volume", "size", "focus"}, "text": Text.KEYS,
+               "shape": {"shape", "color", "w", "h", "radius", "gradient"}, "adjust": {"adjust"}}[self.kind]
+        bad = set(d) - COMMON - own
+        if bad:
+            raise HardcutError(f"{self.name}: unknown key {', '.join(sorted(bad))}. A {self.kind} layer takes "
+                               f"{', '.join(sorted(own))}; every layer takes {', '.join(sorted(COMMON))}.")
+        f, (W, H) = float(ed.fps), ed.size
+        total = ed.total / f
+        if parent:
+            self.first, self.n, start = parent.first, parent.n, parent.first / f
+        else:
+            start = ed.when(d.get("start", 0), f"{self.name} start")
+            info = None
+            if self.kind == "src" and "end" not in d and "dur" not in d and not d.get("loop"):
+                info = self._info()
+            end = ed.when(d["end"], f"{self.name} end") if "end" in d else start + float(d["dur"]) if "dur" in d else \
+                min(total, start + (info["duration"] - float(d.get("in", 0))) / float(d.get("speed", 1))) if info else total
+            self.first = int(round(start * f))
+            self.n = min(int(round(end * f)), ed.total) - self.first
+            if start < -1e-6 or self.n < 1:
+                raise HardcutError(f"{self.name}: runs from {start:.2f}s to {end:.2f}s, but the edit is {total:.2f}s long.")
+        self.length = self.n / f
+        clock = lambda v, name: ed.when(v, name) - self.first / f                           # noqa: E731
+        kw = {"length": self.length, "clock": clock,
+              "sound": lambda band, name: (lambda g: lambda t: g(t + self.first / f))(ed.envelope(band, name))}
+        self.t = tracks(d, MOTION, self.name, **kw)
+        src = d
+        if self.kind == "adjust":
+            if not isinstance(d["adjust"], dict):
+                raise HardcutError(f"{self.name}: adjust is an object, such as {{\"exposure\": -0.5, \"look\": \"noir\"}}.")
+            src = {**d, **d["adjust"]}
+            bad = set(d["adjust"]) - set(TUNE) - {"look", "blur"}
+            if bad:
+                raise HardcutError(f"{self.name}: adjust has no setting {', '.join(sorted(bad))}. "
+                                   f"Known: {', '.join(TUNE)}, blur, look.")
+            if "blur" in d["adjust"]:
+                self.t["blur"] = Track(d["adjust"]["blur"], f"{self.name} blur", 0, .5, **kw)
+        self.tune = tracks(src, TUNE, self.name, **kw)
+        self.look = ed.look_of(src["look"], self.name) if src.get("look") else None
+        self.blend = d.get("blend", "normal")
+        if self.blend not in BLENDS:
+            raise HardcutError(f"{self.name}: unknown blend {self.blend!r}. Use {', '.join(BLENDS)}.")
+        self.mask = Mask(d["mask"], self.name, kw) if d.get("mask") else None
+        self.matte = Layer(i, d["matte"], ed, self) if d.get("matte") else None
+        self.sharp = d.get("motion_blur", True) is False
+        self.glow = Track(d["glow"], f"{self.name} glow", 0, 3, **kw) if d.get("glow") else None
+        sh = d.get("shadow")
+        self.shadow = None
+        if sh:
+            sh = {} if sh is True else dict(sh)
+            if set(sh) - {"x", "y", "blur", "color"}:
+                raise HardcutError(f"{self.name}: shadow takes x, y, blur and color.")
+            u = min(W, H)
+            self.shadow = (float(sh.get("x", 0)) * u, float(sh.get("y", .006)) * u, max(.3, float(sh.get("blur", .012)) * u),
+                           colour(sh.get("color", "#000000a0"), f"{self.name} shadow"))
+        ax = {"left": 0.0, "right": 1.0}.get(d.get("align"), .5) if self.kind == "text" else .5
+        self.anchor = tuple(float(v) for v in d.get("anchor", (ax, .5)))
+        self.graded = bool(d.get("graded"))
+        self.volume = float(d.get("volume", 0))
+        self.kw = kw
+        getattr(self, "_open_" + self.kind)(kw)
+
+    def _info(self):
+        self.path = self.ed.resolve(self.d["src"])
+        if self.path.lower().endswith(STILLS):
+            if not os.path.isfile(self.path):
+                raise HardcutError(f"No such file: {self.path}")
+            return None
+        info = probe(self.path)
+        if not info["video"]:
+            raise HardcutError(f"{self.name}: {self.d['src']} has no picture.")
+        self.info = info
+        return info
+
+    def _open_adjust(self, kw):
+        for k in ("matte", "shadow", "glow", "blend", "turn", "tilt", "x", "y", "scale", "rotate"):
+            if k in self.d:
+                raise HardcutError(f"{self.name}: an adjust layer covers the frame, so {k} does nothing on it. Use a mask to "
+                                   "limit where it works.")
+
+    def _open_shape(self, kw):
+        if self.d["shape"] not in ("rect", "ellipse"):
+            raise HardcutError(f"{self.name}: shape is rect or ellipse.")
+        table = {"w": (0, 4, 1), "h": (0, 4, 1), "radius": (0, 1, 0)}
+        self.dims = tracks(self.d, table, self.name, **kw)
+        self.fill = colour(self.d.get("color", "#ffffff"), f"{self.name} color")
+        g = self.d.get("gradient")
+        self.grad = None
+        if g:
+            if not (isinstance(g, list) and len(g) in (2, 3)):
+                raise HardcutError(f"{self.name}: gradient is [\"#from\", \"#to\", angle].")
+            self.grad = (colour(g[0]), colour(g[1]), math.radians(float(g[2]) if len(g) > 2 else 0))
+        self.memo = (None, None)
+
+    def _open_text(self, kw):
+        beats = [b - self.first / float(self.ed.fps) for b in self.ed.beat_times()] if "beat" in str(self.d.get("animate")) else []
+        self.text = Text(self.d, self.ed.size, self.length, self.ed.base, self.name, beats, kw["clock"])
+
+    def _open_src(self, kw):
+        info = self._info()
+        W, H = self.ed.size
+        self.img = self.reader = None
+        self.at = -1
+        if info is None:
+            self.img = load_still(self.path)
+            ih, iw = self.img.shape[:2]
+            fit = self.d.get("size", "contain")
+        else:
+            iw, ih = info["width"], info["height"]
+            fit = self.d.get("size", "contain" if info["alpha"] else "cover")
+        if fit in ("cover", "contain"):
+            k = (max if fit == "cover" else min)(W / iw, H / ih)
+        elif isinstance(fit, (int, float)) and 0 < fit <= 10:
+            k = fit * W / iw
+        else:
+            raise HardcutError(f"{self.name}: size is cover, contain, or a share of the frame's width; got {fit!r}")
+        focus = self.d.get("focus", .5)
+        if not isinstance(focus, (int, float)) or not 0 <= focus <= 1:
+            raise HardcutError(f"{self.name}: focus is a number from 0 (left) to 1 (right).")
+        self.box = (iw * k, ih * k)
+        crop = fit == "cover"
+        self.unit = clamp(self.t["scale"].top if "scale" in self.t else 1, .05, max(1, 1 / k))     # keep detail for a zoom
+        self.unit = min(self.unit, 4096 / max(self.box))
+        bw, bh = self.box
+        if crop:
+            bw, bh = W, H
+        pw, ph = max(2, int(round(bw * self.unit))), max(2, int(round(bh * self.unit)))
+        self.px, self.box = (pw, ph), (bw, bh)
+        if self.img is not None:
+            if crop:
+                cw, ch = min(iw, int(round(W / k))), min(ih, int(round(H / k)))
+                x, y = int((iw - cw) * focus), (ih - ch) // 2
+                self.img = self.img[y:y + ch, x:x + cw]
+            rgb, a = self.img[..., :3], self.img[..., 3]
+            mode = cv2.INTER_AREA if pw < self.img.shape[1] else cv2.INTER_CUBIC
+            if a.min() < 255:                                   # resize premultiplied, or edges pick up hidden colours
+                f = self.img.astype(np.float32) / 255
+                f[..., :3] *= f[..., 3:]
+                f = np.clip(cv2.resize(f, (pw, ph), interpolation=mode), 0, 1)
+                rgb = np.clip(f[..., :3] / np.maximum(f[..., 3:], 1e-3) * 255 + .5, 0, 255).astype(np.uint8)
+                self.img = np.dstack([rgb, (f[..., 3] * 255 + .5).astype(np.uint8)])
+            else:
+                self.img = np.dstack([cv2.resize(rgb, (pw, ph), interpolation=mode), np.full((ph, pw), 255, np.uint8)])
+            return
+        self.crop, self.focus = crop, focus
+        self.rate = float(self.d.get("speed", 1))
+        if not .1 <= self.rate <= 20:
+            raise HardcutError(f"{self.name}: speed must be between 0.1 and 20.")
+        self.cin = float(self.d.get("in", 0))
+        span = info["duration"] - self.cin
+        if self.cin < 0 or span <= 0:
+            raise HardcutError(f"{self.name}: in {self.cin:g} is outside a {info['duration']:.2f}s file.")
+        need = self.length * self.rate
+        self.lap = max(1, int(span / self.rate * float(self.ed.fps)))
+        if not self.d.get("loop") and need > span + 1.5 / float(self.ed.fps):
+            raise HardcutError(f"{self.name}: needs {need:.2f}s of footage but only {span:.2f}s is left after in. "
+                               "Shorten it, or set \"loop\": true.")
+
+    # --- one frame ---
+
+    def _video(self, k):
+        if k != self.at:
+            if self.reader is None or k != self.at + 1 or (k % self.lap == 0 and k):
+                if self.reader:
+                    self.reader.close()
+                j = k % self.lap
+                fps = float(self.ed.fps)
+                self.reader = read_layer(self.info, self.cin + j / fps * self.rate, self.lap - j + 1, self.px, self.ed.fps,
+                                         self.rate, self.crop, self.focus)
+            self.frame, self.at = next(self.reader), k
+        return self.frame
+
+    def _source(self, k, t):
+        """(straight uint8 RGBA or premultiplied float RGBA, pixels per frame pixel, box in frame pixels, offset)"""
+        W, H = self.ed.size
+        if self.kind == "text":
+            c = self.text.canvas(t, 1 / float(self.ed.fps))
+            return c, 1.0, (self.text.w, self.text.h), self.text.pad
+        if self.kind == "shape":
+            v = {q: self.dims[q](t) if q in self.dims else None for q in ("w", "h", "radius")}
+            w = (1 if v["w"] is None else v["w"]) * W
+            h = (H if v["w"] is None else w) if v["h"] is None else v["h"] * H                  # w alone makes a square
+            key = (round(w, 1), round(h, 1), v["radius"])
+            if self.memo[0] != key:
+                pw, ph = max(1, int(math.ceil(w)) + 2), max(1, int(math.ceil(h)) + 2)
+                m = shape_map(self.d["shape"], pw, ph, {"x": .5, "y": .5, "w": w / pw, "h": h / ph, "radius": v["radius"] or 0,
+                                                         "rotate": 0, "feather": 0}, min(W, H))
+                c = np.float32(self.fill)
+                if self.grad:
+                    a, b, ang = self.grad
+                    y, x = np.mgrid[0:ph, 0:pw].astype(np.float32)
+                    u = (x / pw - .5) * math.cos(ang) + (y / ph - .5) * math.sin(ang)
+                    u = np.clip(u / (abs(math.cos(ang)) + abs(math.sin(ang))) + .5, 0, 1)[..., None]
+                    c = np.float32(a) * (1 - u) + np.float32(b) * u
+                    al = c[..., 3] * m
+                    img = np.dstack([c[..., :3] * al[..., None], al])
+                else:
+                    al = m * c[3]
+                    img = np.dstack([al * c[0], al * c[1], al * c[2], al])
+                self.memo = (key, img.astype(np.float32))
+            return self.memo[1], 1.0, (w, h), 1
+        return (self.img if self.img is not None else self._video(k)), self.unit, self.box, 0
+
+    def _place(self, v, unit, box, pad):
+        """3x3 matrix: source pixels to frame pixels."""
+        W, H = self.ed.size
+        ox, oy = self.anchor[0] * box[0], self.anchor[1] * box[1]
+        k = v["scale"]
+        a = math.radians(v["rotate"])
+        c, s = math.cos(a), math.sin(a)
+        m = np.array([[1 / unit, 0, (.5 - pad) / unit - ox], [0, 1 / unit, (.5 - pad) / unit - oy], [0, 0, 1]], float)
+        m = np.array([[c * k, -s * k, 0], [s * k, c * k, 0], [0, 0, 1]]) @ m
+        if v["tilt"] or v["turn"]:
+            p, q = math.radians(v["tilt"]), math.radians(v["turn"])
+            f = 1.6 * max(W, H)
+            # x to the right, y down, z away: turn about the upright axis, then tilt about the level one
+            rx, ry, rz = (math.cos(q), 0), (math.sin(p) * math.sin(q), math.cos(p)), (math.cos(p) * math.sin(q), -math.sin(p))
+            m = np.array([[rx[0], rx[1], 0], [ry[0], ry[1], 0], [rz[0] / f, rz[1] / f, 1]]) @ m
+        return np.array([[1, 0, v["x"] * W - .5], [0, 1, v["y"] * H - .5], [0, 0, 1]]) @ m
+
+    def sprite(self, k):
+        """Layer frame k alone: (x, y, premultiplied float32 RGBA), or None when nothing shows."""
+        W, H = self.ed.size
+        dt = 1 / float(self.ed.fps)
+        t = k * dt
+        a, b = {}, {}
+        for q, (_, _, rest) in MOTION.items():
+            a[q], b[q] = self.t[q].pair(t, t + dt * .5) if q in self.t else (rest, rest)
+        if self.sharp:
+            b = a
+        img, unit, box, pad = self._source(k, t)
+        op = clamp(a["opacity"])
+        if op <= 0 or a["scale"] <= .001 and b["scale"] <= .001:
+            return None
+        if self.tune or self.look:
+            v = {q: tr(t) for q, tr in self.tune.items()}
+            if img.dtype != np.uint8:
+                al = img[..., 3:]
+                rgb = np.clip(img[..., :3] / np.maximum(al, 1e-3) * 255 + .5, 0, 255).astype(np.uint8)
+                img = np.dstack([rgb, np.clip(al * 255 + .5, 0, 255).astype(np.uint8)])
+            rgb = tune(np.ascontiguousarray(img[..., :3]), v)
+            if self.look:
+                rgb = looks.apply(rgb, *self.look, k)
+            img = np.dstack([rgb, img[..., 3]])
+        h, w = img.shape[:2]
+        solid = img.dtype == np.uint8 and (self.info["alpha"] is False if self.kind == "src" and self.img is None else img[..., 3].min() == 255)
+        if img.dtype == np.uint8:
+            img = img.astype(np.float32) * (1 / 255)
+            if not solid:
+                img[..., :3] *= img[..., 3:]
+        if self.mask and self.mask.space == "layer":
+            bw, bh = max(1, int(round(box[0] * unit))), max(1, int(round(box[1] * unit)))
+            m = self.mask.map(bw, bh, t, min(W, H) * unit)
+            if pad:
+                full = np.zeros((h, w), np.float32) if not self.mask.invert else np.ones((h, w), np.float32)
+                full[pad:pad + bh, pad:pad + bw] = m[:h - pad, :w - pad]
+                m = full
+            img = img * m[:h, :w, None]
+        m0, m1 = self._place(a, unit, box, pad), self._place(b, unit, box, pad)
+        cs = np.array([[-.5, -.5, 1], [w - .5, -.5, 1], [-.5, h - .5, 1], [w - .5, h - .5, 1]], float).T
+        p0, p1 = m0 @ cs, m1 @ cs
+        if p0[2].min() < .05 or p1[2].min() < .05:
+            raise HardcutError(f"{self.name}: turn and tilt bring it through the camera at {t:.2f}s. Use smaller angles or scale.")
+        p0, p1 = p0[:2] / p0[2], p1[:2] / p1[2]
+        travel = float(np.hypot(*(p1 - p0)).max())
+        soft = a["blur"] * min(W, H)
+        glow = self.glow(t) if self.glow else 0
+        extra = 3 * soft + (3 * .02 * min(W, H) if glow else 0)
+        if self.shadow:
+            extra = max(extra, 3 * self.shadow[2] + max(abs(self.shadow[0]), abs(self.shadow[1])))
+        lo = np.minimum(p0.min(1), p1.min(1)) - extra - 1
+        hi = np.maximum(p0.max(1), p1.max(1)) + extra + 2
+        # work a little past the frame when something spreads, so blur at the border is right
+        x0, y0 = int(max(-extra, lo[0])), int(max(-extra, lo[1]))
+        x1, y1 = int(min(W + extra, hi[0])), int(min(H + extra, hi[1]))
+        if x1 <= x0 or y1 <= y0:
+            return None
+        shift = np.array([[1, 0, -x0], [0, 1, -y0], [0, 0, 1]], float)
+        size, ups = max(np.ptp(p0[0]) / w, np.ptp(p0[1]) / h), np.eye(3)
+        while size < .55 and min(img.shape[:2]) > 8:                    # shrink first, or fine detail shimmers
+            hh, ww = img.shape[0] // 2, img.shape[1] // 2
+            sx, sy = img.shape[1] / ww, img.shape[0] / hh
+            img = cv2.resize(img, (ww, hh), interpolation=cv2.INTER_AREA)
+            up = np.array([[sx, 0, sx / 2 - .5], [0, sy, sy / 2 - .5], [0, 0, 1]])
+            m0, ups, size = m0 @ up, ups @ up, size * 2
+
+        def shot(m):
+            m = shift @ m
+            if abs(m[2, 0]) + abs(m[2, 1]) < 1e-9:
+                if np.allclose(m[:2], [[1, 0, round(m[0, 2])], [0, 1, round(m[1, 2])]], atol=1e-3):
+                    out = np.zeros((y1 - y0, x1 - x0, 4), np.float32)
+                    dx, dy = int(round(m[0, 2])), int(round(m[1, 2]))
+                    sx, sy = max(0, -dx), max(0, -dy)
+                    part = img[sy:sy + y1 - y0 - max(0, dy), sx:sx + x1 - x0 - max(0, dx)]
+                    out[max(0, dy):max(0, dy) + part.shape[0], max(0, dx):max(0, dx) + part.shape[1]] = part
+                    return out
+                return cv2.warpAffine(img, m[:2], (x1 - x0, y1 - y0), flags=cv2.INTER_LINEAR)
+            return cv2.warpPerspective(img, m, (x1 - x0, y1 - y0), flags=cv2.INTER_LINEAR)
+        if travel < 1.5:
+            out = shot(m0)
+        else:
+            n = int(clamp(math.ceil(travel / 3), 3, 28))
+            out = np.zeros((y1 - y0, x1 - x0, 4), np.float32)
+            for i in range(n):
+                u = (i + .5) / n
+                out += shot(self._place({q: a[q] + (b[q] - a[q]) * u for q in a}, unit, box, pad) @ ups)
+            out /= n
+        if soft > .3:
+            out = cv2.GaussianBlur(out, (0, 0), soft)
+        if glow:
+            g = cv2.GaussianBlur(out, (0, 0), .02 * min(W, H)) * glow
+            g = np.clip(g, 0, 1)
+            out = 1 - (1 - out) * (1 - g)
+        if self.shadow:
+            dx, dy, s, c = self.shadow
+            sh = cv2.GaussianBlur(cv2.warpAffine(out[..., 3], np.float32([[1, 0, dx], [0, 1, dy]]), (x1 - x0, y1 - y0)), (0, 0), s) * c[3]
+            out = out + (1 - out[..., 3:]) * np.dstack([sh * c[0], sh * c[1], sh * c[2], sh])
+        cx, cy = max(0, -x0), max(0, -y0)                                # back to the frame
+        out = out[cy:cy + H - max(0, y0), cx:cx + W - max(0, x0)]
+        x0, y0 = max(0, x0), max(0, y0)
+        h, w = out.shape[:2]
+        if not h or not w:
+            return None
+        if self.mask and self.mask.space == "frame":
+            out = out * self.mask.map(W, H, t, min(W, H))[y0:y0 + h, x0:x0 + w, None]
+        if self.matte:
+            s = self.matte.sprite(k)
+            m = np.zeros((H, W), np.float32)
+            if s:
+                m[s[1]:s[1] + s[2].shape[0], s[0]:s[0] + s[2].shape[1]] = s[2][..., 3]
+            out = out * m[y0:y0 + h, x0:x0 + w, None]
+        return x0, y0, (out * op if op < 1 else out)
+
+    def draw(self, base, frame):
+        """Put this layer on timeline frame `frame`. Returns the frame."""
+        k = frame - self.first
+        if not 0 <= k < self.n:
+            return base
+        if self.kind != "adjust":
+            s = self.sprite(k)
+            if s is None:
+                return base
+            base = base if base.flags.writeable else base.copy()
+            over(base, *s, self.blend)
+            return base
+        t = k / float(self.ed.fps)
+        W, H = self.ed.size
+        out = tune(base, {q: tr(t) for q, tr in self.tune.items()})
+        if self.look:
+            out = looks.apply(out, *self.look, frame)
+        soft = self.t["blur"](t) * min(W, H) if "blur" in self.t else 0
+        if soft > 14:                                                   # a wide blur looks the same made at quarter size
+            q = cv2.resize(out, (W // 4, H // 4), interpolation=cv2.INTER_AREA)
+            out = cv2.resize(cv2.GaussianBlur(q, (0, 0), soft / 4), (W, H), interpolation=cv2.INTER_CUBIC)
+        elif soft > .3:
+            out = cv2.GaussianBlur(out, (0, 0), soft)
+        op = clamp(self.t["opacity"](t)) if "opacity" in self.t else 1
+        if self.mask:
+            m = self.mask.map(W, H, t, min(W, H)) * op
+            return cv2.blendLinear(base, out, 1 - m + 1e-6, m + 1e-6)
+        return out if op >= 1 else cv2.addWeighted(base, 1 - op, out, op, 0)
+
+    def close(self):
+        if getattr(self, "reader", None):
+            self.reader.close()
+
+

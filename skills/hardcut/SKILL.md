@@ -1,39 +1,48 @@
 ---
 name: hardcut
-description: Signature video editing moves on real footage - whip pans, crash zooms, film burns, glitch and strobe cuts, speed ramps and beat-synced velocity edits with optical-flow slow motion, freeze frames, rewinds, camera shake, punch-ins, cinematic looks and LUTs, beat-synced montages - with a Premiere Pro / DaVinci Resolve handoff. Use when someone wants a transition, a speed ramp, a hype or cinematic edit, a montage cut to music, a colour look, or says "make this edit hit harder", even if they name no effect. Pairs with ffmpeg-skill for trims, silence removal, captions, loudness and platform exports.
+description: Edit video like a professional - watch raw footage and find its best moments, then build the edit - multi-track layers, keyframes, blend modes, masks, split screens, animated and beat-synced text, footage inside text, whip pans, crash zooms, glitch cuts, speed ramps with optical-flow slow motion, camera shake, cinematic looks, beat-synced montages - and review the result for mistakes before delivery. Premiere Pro / DaVinci Resolve handoff. Use when someone wants a TikTok, reel, trailer, montage, velocity or hype edit, an edit cut to music, a transition, speed ramp, title, text animation or colour look, or says "edit this like a pro" or "make this hit harder", even if they name no effect. Runs on a CPU. Pairs with ffmpeg-skill for silence removal, captions, loudness and platform exports.
 ---
 
 # HARDCUT
 
-34 editing moves you call by name. Each has real motion blur and advice on when to leave it out.
+You are the editor; this is your timeline. 34 moves you call by name, layers and keyframes for everything else, and two tools
+that let you see: `watch` for the footage and `review` for your own edit.
 
 **Never add sound the person did not ask for.** Their music or their clip's own sound is the whole soundtrack. No whooshes,
 hits or risers, however well they would fit. Use `sfx` only when they ask for sound effects, or ask you to add beats or hits
 to the track. When you cut to a song, set `"volume": 0` so the footage's own sound stays out too, unless they want it.
 
 Run everything through `python3 <skill-dir>/run.py`. Below that is written `hardcut`.
-First use: `hardcut doctor`. It needs FFmpeg 5+, Python 3.10+, and `pip install numpy opencv-python-headless`.
+First use: `hardcut doctor`. It needs FFmpeg 5+, Python 3.10+, and `pip install numpy opencv-python-headless pillow`.
 
 ## Work like an editor
 
-1. **Watch before you cut.** Make a contact sheet of every source and look at it. Write down, per shot: what moves,
-   which way, where the subject sits, and the second the action peaks. Never place a move on footage you have not seen.
-2. **Cut the story first.** Pick shots and order with plain cuts. If it does not work plain, no transition will save it.
-3. **Spend moves like money.** Most cuts should stay plain. In a normal piece, use one or two signature moves a minute, on
-   a change of place, time or energy. Only hype edits and montages earn one on most cuts, and then vary them.
-4. **Put the hit on the frame.** `at` is the exact instant of contact, landing or reveal. Find it by looking at frames
-   around it, not by guessing.
-5. **Preview, look, fix, then render.** Use `--preview`, view frames from the middle of every move, and only then render full size.
+1. **Watch before you cut.** `hardcut watch *.mp4 -o watch` finds every shot, its busiest moment, which way it moves and roughly where
+   the subject is, and makes contact sheets. Open every sheet. The numbers find candidates; you choose. Never use footage you have not seen.
+2. **Listen to the shape of the song.** `beats` gives the grid, the quiet and loud `sections`, and the `drops`. Give each a job.
+3. **Write the story in one line first.** Who, what changes, what is the best moment. Put the best moment on the biggest hit.
+   Set things up before they pay off: show the can, then explode it.
+4. **Cut plain first.** Pick shots and order with plain cuts. If it does not work plain, no transition will save it.
+5. **Spend moves like money.** Most cuts stay plain. In a normal piece, one or two signature moves a minute, on a change of place, time
+   or energy. Hype edits may use one on half the cuts, and then vary them.
+6. **Add layers last**, and only ones with a reason: a word that lands, a comparison, a mood. See `references/layers.md`.
+7. **Put the hit on the frame.** `at` is the exact instant of contact or reveal. Look at frames around it. Do not guess.
+8. **Check, preview, review, fix, repeat.** `check` reads the plan without rendering. `edit --preview --review DIR` renders fast, lists what
+   looks wrong and makes a sheet of every shot, cut and layer. Open the sheets, be harsh, change the plan, go again. Expect two or three rounds.
+   Only then render full size. A finding can be deliberate; know why before you ignore it.
 
 ## Commands
 
 ```
+hardcut watch a.mp4 b.mp4 -o watch            find the shots and moments, make contact sheets
+hardcut check plan.json                       how the plan will play, and what looks wrong, without rendering
+hardcut edit plan.json -o p.mp4 --preview --review rv     fast render, then faults and sheets
 hardcut list                                  every recipe, one line each
 hardcut show whip-pan                         when to use it, when not to, every setting
 hardcut cut whip-pan a.mp4 b.mp4 -o out.mp4 --a-out 4.2 --b-in 1
 hardcut fx hero-ramp jump.mp4 --at 2.4 -o out.mp4 --set slow=0.2
 hardcut grade print-film clip.mp4 -o out.mp4 --set strength=0.7
-hardcut beats track.mp3                       tempo and every beat
+hardcut beats track.mp3                       tempo, every beat, quiet and loud parts, drops
 hardcut edit plan.json -o out.mp4             a whole edit in one encode
 hardcut luts DIR / hardcut sounds DIR         .cube looks / WAV effects for any editor
 ```
@@ -59,6 +68,8 @@ Every command prints JSON. On `"ok": false`, `error` says what to change.
 | Something lands | `impact-shake` |
 | Talking head drags, jump cut shows | `punch-in` |
 | Dead tripod or AI shot | `handheld`, `slow-push` |
+| Words on screen, split screen, picture in picture, bars, scrims | `layers` |
+| Your own zoom, pan or speed curve | a clip's `camera` and `speed` |
 | Not sure what grade | `print-film` at `strength` 0.7 |
 
 Do not use: two different flashy cuts back to back in calm work; `strobe-cut` or repeated `flash-frame` for a general
@@ -83,6 +94,7 @@ An edit is a JSON file. Paths are relative to it. Times are seconds or `m:ss`.
 }
 ```
 
+- `layers` go over the cut: video, images, text, shapes and adjustments with keyframes. Read `references/layers.md` before using them.
 - `cuts[i]` joins clip i and i+1. `null` is a plain cut. Most entries should be `null`.
 - `at` counts from the clip's `in`. For camera moves on a clip that also has a speed move, `at` is in the new, retimed clip.
 - One speed move per clip. Camera moves stack in order.
@@ -100,14 +112,16 @@ All other cuts keep the running time exactly.
 
 ## A TikTok edit, step by step
 
-1. Run `beats` on the track, then find the drop: the moment the bass jumps in. Start `music.in` 8 kicks or fewer before it, on a beat.
+1. Run `beats` on the track and take a time from `drops`: the moment the bass jumps in. Start `music.in` 8 kicks or fewer before it, on a beat.
 2. Check the tempo against the bass. Slowed phonk and trap are often read at double time (168 for a real 84). Then use
    `snap: 2` and set `velocity`'s `beat` to the kick spacing in seconds, not to the detected beat.
-3. Before the drop: two to four calm, slowed shots with a `slow-push`. The last one should be waiting for something.
-4. On the drop: `flash-frame` into the most striking shot, with `impact-shake`.
+3. Before the drop: two to four calm, slowed shots with a `slow-push` or `camera` zoom. If the song goes quiet, let one word land on
+   each beat. The last shot should be waiting for something, and pull in as the drop comes.
+4. On the drop: the most violent frame you have, on the exact beat, not a few frames later. `impact-shake`, or `flash-frame` into it.
 5. After it: one or two kicks a shot, `velocity` on each, big transitions on about half the cuts.
-6. Put the best thing that happens in the footage exactly on a late kick, and end within two kicks of it.
-7. Render `size: [1080, 1920], fps: 60`. Look at frames around every cut for shots leaking in from the source's own edits.
+6. Break the pattern once in the middle: a split screen, a two-kick shot, a half-kick double cut.
+7. Put the best thing that happens in the footage exactly on a late kick, and end within two kicks of it.
+8. Render `size: [1080, 1920], fps: 60`. Look at frames around every cut for shots leaking in from the source's own edits.
 
 ## With ffmpeg-skill
 
@@ -126,11 +140,12 @@ If it is not installed: `npx skills add kajisho5/ffmpeg-skill`.
 `--handoff DIR` writes `timeline.xml` (Final Cut Pro 7 XML, for Premiere Pro and Resolve), each move as ProRes 422 HQ, the
 clip and music sound as separate files (and effects, if used), and the look as a `.cube`. Clips that already match the timeline stay linked to the camera
 original; the rest are conformed to ProRes. The grade is not baked in: tell the editor to put the LUT on an adjustment
-layer, and that halation, grain and vignette exist only in the rendered video.
+layer, and that halation, grain and vignette exist only in the rendered video. Layers
+arrive as ProRes 4444 with transparency, each on its own track; adjust layers cannot, and are listed under `not_carried_over`.
 
 ## Report
 
 Say what you made, the length, and which moves landed where. Then name anything the person should judge for themselves.
 Say you checked the picture only if you viewed frames from the finished file. You cannot hear it, so say so if sound matters.
 
-Full settings for every recipe: `references/recipes.md`.
+Full settings for every recipe: `references/recipes.md`. Layers, keyframes and text: `references/layers.md`.

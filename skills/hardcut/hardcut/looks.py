@@ -2,6 +2,9 @@
 plus film finishing (halation, grain, vignette) that a LUT cannot carry."""
 import os
 
+from functools import lru_cache
+
+import cv2
 import numpy as np
 
 from .fx import bloom, grain, vignette
@@ -123,6 +126,27 @@ def bake(id, path):
         f.write(f'TITLE "HARDCUT {id}"\nLUT_3D_SIZE {SIZE}\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n')
         f.writelines("%.6f %.6f %.6f\n" % tuple(x) for x in out)
     return path
+
+
+@lru_cache(4)
+def cube(id):
+    """The look for every 8-bit colour, packed so that a frame is one table lookup."""
+    g = np.arange(256) / 255
+    gr, b = np.meshgrid(g, g, indexing="ij")
+    out = np.zeros((256, 256, 256), np.uint32)              # indexed blue, green, red: a little-endian RGB pixel
+    for i, r in enumerate(g):
+        c = np.clip(RECIPES[id].fn(np.stack([np.full_like(b, r), gr, b], -1)), 0, 1) * 255 + .5
+        c = c.astype(np.uint32)
+        out[:, :, i] = (c[..., 0] | c[..., 1] << 8 | c[..., 2] << 16).T
+    return out.ravel()
+
+
+def apply(img, id, p, k):
+    """A look on one frame in memory, for a single clip or layer."""
+    img = finish(img, k, p)
+    px = np.ascontiguousarray(cv2.cvtColor(img, cv2.COLOR_RGB2RGBA)).view(np.uint32)[..., 0] & 0xFFFFFF
+    out = np.ascontiguousarray(cube(id)[px]).view(np.uint8).reshape(*img.shape[:2], 4)[..., :3]
+    return cv2.addWeighted(img, 1 - p["strength"], out, p["strength"], 0) if p["strength"] < 1 else np.ascontiguousarray(out)
 
 
 def bake_all(folder):

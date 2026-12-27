@@ -7,6 +7,8 @@ import shutil
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+import numpy as np
+
 from . import looks
 from .edit import stem_file
 from .media import SR, Writer, probe
@@ -70,6 +72,7 @@ def build(edit, folder, name="HARDCUT"):
             rendered.append(path)
         v1.append(item(path, total, s + lead, e, off + lead, True, 2 if c.plain and c.info["audio"] else 0))
     q = 0
+    over, skipped = [], []
     for j, cut in enumerate(edit.cuts):
         if cut:
             t0, n, _ = edit.spans[q]
@@ -77,6 +80,27 @@ def build(edit, folder, name="HARDCUT"):
             path, total = prores(os.path.join(folder, "moves", f"cut{j + 1:02d}_{cut[0].id}.mov"), edit.cut_frames(j))
             rendered.append(path)
             v2.append(item(path, total, t0, t0 + n, 0))
+    for ly in edit.layers:
+        if ly.kind == "adjust":
+            skipped.append(ly.name)
+            continue
+        os.makedirs(os.path.join(folder, "layers"), exist_ok=True)
+        path = os.path.join(folder, "layers", f"{len(over) + 1:02d}_{ly.d.get('name', ly.kind)}.mov".replace("/", "-").replace(" ", "-"))
+        w = Writer(path, edit.size, fps, "prores4444")
+        for k in range(ly.n):
+            full = np.zeros((edit.size[1], edit.size[0], 4), np.uint8)
+            s = ly.sprite(k)
+            if s:
+                x, y, p = s
+                a = p[..., 3:]
+                full[y:y + p.shape[0], x:x + p.shape[1]] = np.clip(
+                    np.dstack([p[..., :3] / np.maximum(a, 1e-4), a]) * 255 + .5, 0, 255).astype(np.uint8)
+            w.write(full)
+        w.close()
+        ly.close()
+        rendered.append(path)
+        mode = "" if ly.blend == "normal" else f"<compositemode>{ly.blend.replace('-', '')}</compositemode>"
+        over.append(item(path, ly.n, ly.first, ly.first + ly.n, 0).replace("</clipitem>", f"{mode}</clipitem>"))
     tracks = []
     for label, a in zip(("clips", "sfx", "music"), edit.stems()):
         if abs(a).max() > 1e-4:
@@ -92,11 +116,11 @@ def build(edit, folder, name="HARDCUT"):
            f"<name>{escape(name)}</name><duration>{edit.total}</duration>{rate}<timecode>{rate}<string>00:00:00:00</string>"
            "<frame>0</frame><displayformat>NDF</displayformat></timecode><media><video><format><samplecharacteristics>"
            f"{rate}<width>{w}</width><height>{h}</height><pixelaspectratio>square</pixelaspectratio>"
-           f"</samplecharacteristics></format><track>{''.join(v1)}</track><track>{''.join(v2)}</track></video><audio>"
+           f"</samplecharacteristics></format><track>{''.join(v1)}</track><track>{''.join(v2)}</track>{''.join(f'<track>{t}</track>' for t in over)}</video><audio>"
            f"<format><samplecharacteristics><depth>16</depth><samplerate>{SR}</samplerate></samplecharacteristics></format>"
            f"{''.join(f'<track>{t}</track>' for t in tracks)}</audio></media></sequence></xmeml>\n")
     path = os.path.join(folder, "timeline.xml")
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(xml)
-    return {"timeline": path, "moves": rendered, "look": cube,
+    return {"timeline": path, "moves": rendered, "look": cube, "not_carried_over": skipped,
             "check": [probe(r)["codec"] for r in rendered].count("prores") == len(rendered)}

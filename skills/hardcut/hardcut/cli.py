@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import __version__, beats, looks, sfx
+from . import __version__, beats, eyes, looks, sfx
 from .edit import Edit, seconds
 from .media import HardcutError, probe, write_wav
 from .registry import RECIPES, get
@@ -70,8 +70,9 @@ def run(plan, a, base="."):
         raise HardcutError("Say where to write it: -o out.mp4")
     if os.path.splitext(out)[1].lower() not in (".mp4", ".mov"):
         raise HardcutError("Output must be .mp4 (H.264) or .mov (ProRes 422 HQ).")
-    for c in plan["clips"]:
-        if os.path.abspath(os.path.join(base, os.path.expanduser(c["src"]))) == os.path.abspath(out):
+    for c in [*plan.get("clips", []), *plan.get("layers", [])]:
+        src = c.get("src") if isinstance(c, dict) else None
+        if src and os.path.abspath(os.path.join(base, os.path.expanduser(str(src)))) == os.path.abspath(out):
             raise HardcutError("The output would overwrite a source clip. Pick another name.")
 
     def progress(k, n):
@@ -82,6 +83,8 @@ def run(plan, a, base="."):
         res = e.render(out, a.preview, progress)
         if e.grid:
             res["music"] = {"bpm": e.grid["bpm"], "confidence": e.grid["confidence"]}
+        if getattr(a, "review", None):
+            res["review"] = eyes.review(e, out, a.review)
         if a.handoff:
             if a.preview:
                 raise HardcutError("--handoff needs a full-size render. Drop --preview.")
@@ -147,7 +150,15 @@ def main(argv=None):
     out_flags(p)
     p = sub.add_parser("edit", help="render a whole plan")
     p.add_argument("plan")
+    p.add_argument("--review", metavar="DIR", help="then look for faults, and write a sheet of every shot, cut and layer")
     out_flags(p)
+    p = sub.add_parser("check", help="read a plan and show how it will play, without rendering")
+    p.add_argument("plan")
+    p = sub.add_parser("watch", help="study footage: shots, their best moment, movement and subject")
+    p.add_argument("files", nargs="+")
+    p.add_argument("-o", "--output", default="watch", metavar="DIR", help="where the contact sheets go")
+    p.add_argument("--from", dest="tin", default="0")
+    p.add_argument("--to", dest="tout", default=None)
     p = sub.add_parser("beats", help="find the beat grid of a track")
     p.add_argument("music")
     p = sub.add_parser("luts", help="write every look as a .cube")
@@ -193,13 +204,22 @@ def dispatch(a):
         return {"files": files}
     if a.cmd == "doctor":
         return doctor()
-    if a.cmd == "edit":
+    if a.cmd == "watch":
+        return eyes.watch(a.files, a.output, seconds(a.tin), seconds(a.tout) if a.tout else None)
+    if a.cmd in ("edit", "check"):
         try:
             with open(a.plan, encoding="utf-8") as fh:
                 plan = json.load(fh)
         except (OSError, ValueError) as e:
             raise HardcutError(f"Cannot read plan {a.plan}: {e}") from None
-        return run(plan, a, os.path.dirname(os.path.abspath(a.plan)))
+        if not isinstance(plan, dict):
+            raise HardcutError("A plan is a JSON object with clips.")
+        base = os.path.dirname(os.path.abspath(a.plan))
+        if a.cmd == "check":
+            with tempfile.TemporaryDirectory(prefix="hardcut-", dir=os.environ.get("HARDCUT_TMP")) as tmp:
+                e = Edit(plan, base, tmp, .5)
+                return {**eyes.outline(e), "size": [2 * v for v in e.size], "findings": eyes.advice(e)}
+        return run(plan, a, base)
 
     def clip(src, tin, tout):
         d = {"src": os.path.abspath(src)}

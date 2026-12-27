@@ -1,16 +1,13 @@
 {
- "size": [
-  1080,
-  1920
- ],
+ "size": [1080, 1920],
  "fps": 60,
  "volume": 0,
- "snap": 2,
+ "snap": 1,
  "music": {
   "src": "song.mp3",
-  "in": 5.813,
+  "in": 7.239,
   "volume": 0.9,
-  "fade": 0.7
+  "fade": 0.5
  },
  "look": {
   "id": "neon-night",
@@ -20,106 +17,261 @@
  "clips": [
   {
    "src": "footage/charge.mp4",
-   "in": 59.34,
-   "out": 60.6,
-   "focus": 0.44,
-   "fx": [
-    {
-     "id": "velocity",
-     "fast": 1,
-     "slow": 0.72,
-     "decay": 0.05,
-     "beat": 4
-    },
-    {
-     "id": "slow-push",
-     "zoom": 1.12,
-     "x": 0.45,
-     "y": 0.3
-    }
-   ]
+   "in": 99.06,
+   "out": 99.63,
+   "focus": 0.48,
+   "camera": {
+    "zoom": [
+     [0, 2.3],
+     [-0.02, 1.9, "ease-out"]
+    ],
+    "x": 0.46,
+    "y": 0.33
+   },
+   "saturation": 0.45,
+   "contrast": 1.08,
+   "speed": 0.7
   },
   {
    "src": "footage/charge.mp4",
-   "in": 60.88,
-   "out": 61.93,
-   "focus": 0.52,
-   "fx": [
-    {
-     "id": "velocity",
-     "fast": 1,
-     "slow": 0.68,
-     "decay": 0.05,
-     "beat": 4
-    },
-    {
-     "id": "slow-push",
-     "zoom": 1.2,
-     "y": 0.75
-    }
-   ]
+   "in": 116.32,
+   "out": 118.223,
+   "focus": [
+    [0, 0.19],
+    [0.75, 0.2],
+    [1.5, 0.46]
+   ],
+   "camera": {
+    "zoom": [
+     [0, 1.0],
+     [-0.02, 1.18, "ease-in"]
+    ],
+    "x": 0.5,
+    "y": 0.35
+   },
+   "exposure": 0.35,
+   "saturation": 0.45,
+   "contrast": 1.08,
+   "speed": 0.85
   },
   {
    "src": "footage/charge.mp4",
-   "in": 61.97,
-   "out": 63.86,
-   "focus": 0.46,
-   "fx": [
-    {
-     "id": "velocity",
-     "fast": 1,
-     "slow": 0.62,
-     "decay": 0.05,
-     "beat": 4
-    },
-    {
-     "id": "slow-push",
-     "zoom": 1.45,
-     "x": 0.62,
-     "y": 0.3
-    }
-   ]
+   "in": 118.6,
+   "out": 119.82,
+   "focus": 0.555,
+   "camera": {
+    "zoom": [
+     [0, 1.15],
+     [0.7, 1.25, "linear"],
+     [-0.02, 2.4, "ease-in"]
+    ],
+    "x": 0.3,
+    "y": 0.37
+   },
+   "exposure": 0.6,
+   "saturation": 0.45,
+   "contrast": 1.08,
+   "speed": 0.8
   },
   {
    "src": "footage/charge.mp4",
-   "in": 116.5,
-   "out": 117.2,
-   "focus": 0.46,
+   "in": 80.252,
+   "out": 80.423,
+   "focus": 0.5,
+   "exposure": -0.75,
+   "saturation": 1.2,
    "fx": [
-    {
-     "id": "velocity",
-     "beat": 0.7135
-    },
     {
      "id": "impact-shake",
      "at": 0,
      "power": 1.8
     }
+   ],
+   "speed": 0.33
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 80.44,
+   "out": 80.89,
+   "focus": 0.53,
+   "camera": {
+    "zoom": [
+     [0, 1.25],
+     [-0.02, 1.0, "ease-out"]
+    ],
+    "x": 0.5,
+    "y": 0.4
+   },
+   "speed": 1.0
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 87.2,
+   "out": 87.743,
+   "focus": 0.68,
+   "fx": [
+    {
+     "id": "velocity",
+     "fast": 2.2,
+     "slow": 0.25,
+     "beat": 0.7135
+    },
+    {
+     "id": "impact-shake",
+     "at": 0,
+     "power": 1
+    }
    ]
   },
   {
    "src": "footage/charge.mp4",
-   "in": 80.33,
-   "out": 81.6,
-   "focus": 0.55,
+   "in": 85.81,
+   "out": 86.385,
+   "focus": [
+    [0, 0.45],
+    [0.42, 0.47],
+    [0.6, 0.38]
+   ],
    "fx": [
     {
      "id": "velocity",
+     "fast": 2.4,
+     "slow": 0.25,
      "beat": 0.7135
     }
    ]
   },
   {
    "src": "footage/charge.mp4",
-   "in": 85.8,
-   "out": 86.45,
-   "focus": 0.48,
+   "in": 89.27,
+   "out": 89.843,
+   "focus": [
+    [0, 0.38],
+    [0.25, 0.33],
+    [0.45, 0.48]
+   ],
    "fx": [
     {
      "id": "velocity",
-     "beat": 0.7135,
-     "slow": 0.22,
-     "fast": 2.4
+     "fast": 2.2,
+     "slow": 0.3,
+     "beat": 0.7135
+    },
+    {
+     "id": "impact-shake",
+     "at": 0,
+     "power": 0.8
+    }
+   ]
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 111.07,
+   "out": 111.919,
+   "focus": 0.4,
+   "speed": 0.55
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 76.05,
+   "out": 76.664,
+   "focus": 0.51,
+   "fx": [
+    {
+     "id": "impact-shake",
+     "at": 0,
+     "power": 1.5
+    }
+   ],
+   "speed": [
+    [0, 1.6],
+    [0.28, 1.1],
+    [0.42, 0.45],
+    [0.6, 0.45]
+   ]
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 94.515,
+   "out": 94.988,
+   "focus": 0.63,
+   "fx": [
+    {
+     "id": "velocity",
+     "fast": 1.7,
+     "slow": 0.27,
+     "beat": 0.7135
+    }
+   ]
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 103.05,
+   "out": 104.51,
+   "focus": [
+    [0, 0.45],
+    [1, 0.47],
+    [2, 0.5]
+   ],
+   "exposure": 0.3,
+   "fx": [
+    {
+     "id": "velocity",
+     "fast": 3.4,
+     "slow": 0.4,
+     "beat": 0.7135
+    },
+    {
+     "id": "echo-trail",
+     "at": 0,
+     "length": 3,
+     "decay": 0.7
+    }
+   ]
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 107.61,
+   "out": 108.018,
+   "focus": [
+    [0, 0.58],
+    [0.1, 0.72],
+    [0.18, 0.8],
+    [0.26, 0.75],
+    [0.36, 0.69]
+   ],
+   "exposure": 0.6,
+   "fx": [
+    {
+     "id": "impact-shake",
+     "at": 0,
+     "power": 1.2
+    }
+   ],
+   "speed": 0.9
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 108.14,
+   "out": 108.423,
+   "focus": 0.68,
+   "exposure": 0.6,
+   "speed": 0.6
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 122.56,
+   "out": 123.258,
+   "focus": [
+    [0, 0.45],
+    [0.8, 0.5]
+   ],
+   "fx": [
+    {
+     "id": "velocity",
+     "fast": 2.6,
+     "slow": 0.4,
+     "beat": 0.7135
     },
     {
      "id": "impact-shake",
@@ -130,137 +282,40 @@
   },
   {
    "src": "footage/charge.mp4",
-   "in": 106.93,
-   "out": 107.57,
-   "focus": 0.44,
-   "fx": [
-    {
-     "id": "velocity",
-     "beat": 0.7135
-    }
-   ]
-  },
-  {
-   "src": "footage/charge.mp4",
-   "in": 99.05,
-   "out": 99.72,
-   "focus": 0.48,
-   "fx": [
-    {
-     "id": "velocity",
-     "beat": 0.7135
-    },
-    {
-     "id": "punch-in",
-     "at": 0.3567685393258427,
-     "zoom": 1.2,
-     "y": 0.3
-    }
-   ]
-  },
-  {
-   "src": "footage/charge.mp4",
-   "in": 111.12,
-   "out": 111.78,
-   "focus": [
-    [
-     0,
-     0.39
-    ],
-    [
-     0.6,
-     0.42
-    ]
-   ],
-   "fx": [
-    {
-     "id": "velocity",
-     "beat": 0.7135
-    }
-   ]
-  },
-  {
-   "src": "footage/charge.mp4",
-   "in": 75.1,
-   "out": 76.3,
+   "in": 123.5,
+   "out": 124.564,
    "focus": 0.57,
    "fx": [
     {
      "id": "velocity",
-     "beat": 0.7135
-    }
-   ]
-  },
-  {
-   "src": "footage/charge.mp4",
-   "in": 102.42,
-   "out": 104.9,
-   "focus": [
-    [
-     0,
-     0.44
-    ],
-    [
-     1.0,
-     0.46
-    ],
-    [
-     2.0,
-     0.5
-    ]
-   ],
-   "fx": [
-    {
-     "id": "velocity",
+     "fast": 3,
+     "slow": 0.45,
      "beat": 0.7135
     },
     {
-     "id": "echo-trail",
-     "at": 0,
-     "length": 3,
-     "decay": 0.72
+     "id": "snap-zoom",
+     "at": 0.357,
+     "zoom": 1.25,
+     "y": 0.45
     }
    ]
   },
   {
    "src": "footage/charge.mp4",
-   "in": 122.5,
-   "out": 123.2,
-   "focus": 0.52,
+   "in": 125.327,
+   "out": 127.539,
+   "focus": 0.45,
    "fx": [
     {
      "id": "velocity",
-     "beat": 0.7135
-    }
-   ]
-  },
-  {
-   "src": "footage/charge.mp4",
-   "in": 123.47,
-   "out": 124.72,
-   "focus": 0.55,
-   "fx": [
-    {
-     "id": "velocity",
-     "beat": 0.7135
-    }
-   ]
-  },
-  {
-   "src": "footage/charge.mp4",
-   "in": 125.309,
-   "out": 127.77,
-   "focus": 0.44,
-   "fx": [
-    {
-     "id": "velocity",
+     "fast": 3.2,
      "slow": 0.42,
      "beat": 0.7135
     },
     {
      "id": "impact-shake",
      "at": 1.727,
-     "power": 1.4
+     "power": 1.6
     }
    ]
   }
@@ -268,13 +323,26 @@
  "cuts": [
   null,
   null,
-  {
-   "id": "flash-frame",
-   "frames": 20
-  },
+  null,
+  null,
+  null,
   {
    "id": "whip-pan",
-   "frames": 26
+   "frames": 24
+  },
+  null,
+  {
+   "id": "glitch-cut",
+   "frames": 22
+  },
+  null,
+  {
+   "id": "crash-zoom",
+   "frames": 24
+  },
+  {
+   "id": "lens-warp",
+   "frames": 28
   },
   {
    "id": "flash-frame",
@@ -282,32 +350,253 @@
    "power": 0.5
   },
   null,
-  {
-   "id": "glitch-cut",
-   "frames": 24
-  },
-  {
-   "id": "crash-zoom",
-   "frames": 26
-  },
-  {
-   "id": "flash-frame",
-   "frames": 10,
-   "power": 0.6
-  },
-  {
-   "id": "whip-pan",
-   "direction": "up",
-   "frames": 30
-  },
-  {
-   "id": "lens-warp",
-   "frames": 30
-  },
+  null,
   null,
   {
    "id": "shockwave",
    "frames": 36
+  }
+ ],
+ "layers": [
+  {
+   "name": "lid top",
+   "shape": "rect",
+   "color": "#000000",
+   "w": 1,
+   "h": [
+    [0, 0.38],
+    [0.45, 0.13, "snappy"],
+    [-0.12, 0.13],
+    [-0.001, 0.5, "ease-in"]
+   ],
+   "y": 0,
+   "anchor": [0.5, 0],
+   "start": 0,
+   "end": "clip 4"
+  },
+  {
+   "name": "lid bottom",
+   "shape": "rect",
+   "color": "#000000",
+   "w": 1,
+   "h": [
+    [0, 0.38],
+    [0.45, 0.13, "snappy"],
+    [-0.12, 0.13],
+    [-0.001, 0.5, "ease-in"]
+   ],
+   "y": 1,
+   "anchor": [0.5, 1],
+   "start": 0,
+   "end": "clip 4"
+  },
+  {
+   "name": "don't",
+   "text": "DON'T",
+   "font": "anton",
+   "size": 0.3,
+   "y": 0.7,
+   "start": "beat 5",
+   "end": "beat 7",
+   "color": "#ffffff",
+   "scale": [
+    [0, 1],
+    [0.7, 1.07, "linear"]
+   ],
+   "animate": {
+    "in": "slam",
+    "by": "all",
+    "dur": 0.16
+   },
+   "shadow": {
+    "blur": 0.03
+   }
+  },
+  {
+   "name": "look",
+   "text": "LOOK",
+   "font": "anton",
+   "size": 0.3,
+   "y": 0.7,
+   "start": "beat 7",
+   "end": "beat 9",
+   "color": "#ffffff",
+   "scale": [
+    [0, 1],
+    [0.7, 1.07, "linear"]
+   ],
+   "animate": {
+    "in": "slam",
+    "by": "all",
+    "dur": 0.16
+   },
+   "shadow": {
+    "blur": 0.03
+   }
+  },
+  {
+   "name": "away",
+   "text": "AWAY",
+   "font": "anton",
+   "size": 0.3,
+   "y": 0.7,
+   "start": "beat 9",
+   "end": "clip 4 - 0.12",
+   "color": "#ffffff",
+   "scale": [
+    [0, 1],
+    [0.7, 1.07, "linear"]
+   ],
+   "animate": {
+    "in": "slam",
+    "by": "all",
+    "dur": 0.16
+   },
+   "shadow": {
+    "blur": 0.03
+   }
+  },
+  {
+   "name": "drop title",
+   "text": "YALA",
+   "font": "anton",
+   "size": 0.62,
+   "width": 0.9,
+   "glow": 0.4,
+   "shadow": {
+    "blur": 0.035,
+    "y": 0,
+    "color": "#1a0030e0"
+   },
+   "start": "clip 4",
+   "dur": 0.62,
+   "y": 0.5,
+   "scale": [
+    [0, 1.5],
+    [0.16, 1, "snappy"],
+    [0.62, 1.1, "linear"]
+   ],
+   "rotate": [
+    [0, -6],
+    [0.16, 0, "snappy"]
+   ],
+   "opacity": [
+    [0, 1],
+    [0.4, 1],
+    [0.6, 0]
+   ]
+  },
+  {
+   "name": "scrim",
+   "adjust": {
+    "exposure": -2.2,
+    "blur": 0.02
+   },
+   "start": "clip 9",
+   "end": "clip 9 end"
+  },
+  {
+   "name": "band 1",
+   "src": "footage/charge.mp4",
+   "in": 107.0,
+   "speed": 0.38,
+   "size": 1.42,
+   "start": "clip 9 + 0.000",
+   "end": "clip 9 end",
+   "y": 0.16666666666666666,
+   "x": [
+    [0, -1.286],
+    [0.2, 0.614, "snappy"],
+    [1.4, 0.664, "linear"]
+   ],
+   "look": {
+    "id": "neon-night",
+    "strength": 0.45,
+    "grain": 0.3
+   }
+  },
+  {
+   "name": "band 2",
+   "src": "footage/charge.mp4",
+   "in": 81.0,
+   "speed": 0.9,
+   "size": 1.42,
+   "start": "clip 9 + 0.357",
+   "end": "clip 9 end",
+   "y": 0.5,
+   "x": [
+    [0, 2.4],
+    [0.2, 0.5, "snappy"],
+    [1.4, 0.45, "linear"]
+   ],
+   "look": {
+    "id": "neon-night",
+    "strength": 0.45,
+    "grain": 0.3
+   }
+  },
+  {
+   "name": "band 3",
+   "src": "footage/charge.mp4",
+   "in": 75.33,
+   "speed": 0.42,
+   "size": 1.42,
+   "start": "clip 9 + 0.714",
+   "end": "clip 9 end",
+   "y": 0.8333333333333334,
+   "x": [
+    [0, -1.585],
+    [0.2, 0.315, "snappy"],
+    [1.4, 0.365, "linear"]
+   ],
+   "look": {
+    "id": "neon-night",
+    "strength": 0.45,
+    "grain": 0.3
+   }
+  },
+  {
+   "name": "loop top",
+   "shape": "rect",
+   "color": "#000000",
+   "w": 1,
+   "h": [
+    [0, 0],
+    [-0.01, 0.38, "smooth"]
+   ],
+   "y": 0,
+   "anchor": [0.5, 0],
+   "start": "clip 17 end - 0.28"
+  },
+  {
+   "name": "loop bottom",
+   "shape": "rect",
+   "color": "#000000",
+   "w": 1,
+   "h": [
+    [0, 0],
+    [-0.01, 0.38, "smooth"]
+   ],
+   "y": 1,
+   "anchor": [0.5, 1],
+   "start": "clip 17 end - 0.28"
+  },
+  {
+   "name": "kick light",
+   "adjust": {
+    "exposure": {
+     "sound": "bass",
+     "from": -0.08,
+     "to": 0.32
+    }
+   },
+   "start": "clip 4"
+  },
+  {
+   "name": "vignette",
+   "adjust": {
+    "vignette": 0.35
+   }
   }
  ]
 }

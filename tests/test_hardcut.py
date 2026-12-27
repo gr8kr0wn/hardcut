@@ -254,3 +254,237 @@ def test_no_sound_is_added_unless_asked(clips, tmp_path):
     assert edit({**plan, "sfx": .5}, tmp_path).stems()[1].any()
     one = edit({**plan, "cuts": [{"id": "whip-pan", "sfx": True}]}, tmp_path)
     assert len([h for c in one.clips for h in c.hits]) == 0 and one.stems()[1].any()
+
+
+# --- layers, keyframes and the agent's eyes ---
+
+def still(path, rgba, size=(40, 20)):
+    from PIL import Image
+    Image.new("RGBA", size, rgba).save(path)
+    return str(path)
+
+
+def layered(layers, clips, tmp_path, **plan):
+    return edit({"clips": [{"src": clips["a"]}], **plan, "layers": layers}, tmp_path)
+
+
+def test_keyframes():
+    from hardcut.keys import EASES, Track
+    t = Track([[0, 0], [1, 10, "linear"], [2, 4, "hold"], [-1, 8]], "x", 0, 10, length=4)
+    assert [t(x) for x in (-1, 0, .5, 1, 1.9, 2, 3, 9)] == pytest.approx([0, 0, 5, 10, 10, 4, 8, 8], abs=1e-4)
+    assert t.pair(1.99, 2.01) == (10, 10)                             # a jump is a cut, not a smear
+    for name, e in EASES.items():
+        assert e(0) == pytest.approx(0, abs=1e-6) and e(1) == pytest.approx(1, abs=1e-6), name
+    assert max(EASES["back"](i / 50) for i in range(50)) > 1.05
+    for bad in ([[1, 0], [0, 1]], [[0, 99]], [[0, 1, "zoomy"]], "fast", {"wobble": 1}, [[0, 1], [-9, 2]]):
+        with pytest.raises(HardcutError):
+            Track(bad, "x", 0, 10, length=4)
+
+
+def test_a_layer_lands_exactly_where_it_should(clips, tmp_path):
+    logo = still(tmp_path / "logo.png", (255, 0, 0, 255))
+    e = layered([{"src": logo, "size": .25, "x": .25, "y": .5, "start": 1, "dur": 1}], clips, tmp_path)
+    base, out = list(e.frames()), list(e.picture())
+    assert (base[23] == out[23]).all() and (base[48] == out[48]).all()          # on for its own second only
+    changed = (base[30] != out[30]).any(-1)
+    ys, xs = np.nonzero(changed)
+    assert abs(xs.min() - 40) <= 1 and abs(xs.max() - 119) <= 1 and abs(ys.min() - 70) <= 1 and abs(ys.max() - 109) <= 1
+    assert (out[30][90, 80] == (255, 0, 0)).all()
+
+
+def test_blend_modes_match_their_formulas(clips, tmp_path):
+    from hardcut.layers import BLENDS, over
+    want = {"normal": .8, "add": 1.0, "screen": .88, "lighten": .8, "multiply": .32, "darken": .4, "overlay": .64,
+            "soft-light": .4 + .6 * (.4 ** .5 - .4), "hard-light": .76, "difference": .4}
+    assert set(want) == set(BLENDS)
+    for mode, v in want.items():
+        for alpha in (1, .5):
+            b = np.full((4, 4, 3), 102, np.uint8)
+            over(b, 0, 0, np.full((4, 4, 4), .8, np.float32) * np.float32([alpha] * 4) / np.float32([1, 1, 1, .8]), mode)
+            assert b[0, 0, 0] / 255 == pytest.approx(.4 + (v - .4) * alpha, abs=.006), mode
+
+
+def test_soft_edges_do_not_darken(clips, tmp_path):
+    """White on white must stay white wherever the layer is moved, turned, shrunk or blurred."""
+    white = still(tmp_path / "w.png", (255, 255, 255, 255))
+    back = {"shape": "rect", "color": "#ffffff"}
+    top = {"src": white, "size": .3, "x": [[0, .2], [1, .8]], "rotate": [[0, 0], [1, 90]], "turn": 30, "scale": .5, "blur": .02,
+           "opacity": .7, "mask": {"shape": "ellipse", "feather": .1}}
+    out = list(layered([back, top], clips, tmp_path).picture())
+    assert min(f.min() for f in out) >= 254
+
+
+def test_moving_layers_blur_and_still_ones_do_not(clips, tmp_path):
+    def edge(x, **kw):
+        s = layered([{"shape": "rect", "w": .2, "h": .5, "x": x, **kw}], clips, tmp_path).layers[0].sprite(6)[2]
+        a = s[s.shape[0] // 2, :, 3]
+        return ((a > .05) & (a < .95)).sum()
+    fast = [[0, .1], [.5, .9, "linear"]]
+    assert edge(.5) <= 2 < 8 < edge(fast)
+    assert edge(fast, motion_blur=False) <= 2
+
+
+@pytest.mark.parametrize("move", ["none", "fade", "type", "pop", "slam", "rise", "drop", "slide", "reveal", "blur"])
+@pytest.mark.parametrize("by", ["letter", "word", "line", "all"])
+def test_text_comes_in_and_leaves(move, by, clips, tmp_path):
+    e = layered([{"text": "one *two*\nthree", "size": .15, "animate": {"in": move, "out": move, "by": by, "dur": .3}}], clips, tmp_path)
+    ly = e.layers[0]
+    ink = [0 if s is None else float(s[2][..., 3].sum()) for s in map(ly.sprite, range(0, ly.n))]
+    full = ink[len(ink) // 2]
+    assert full > 200
+    if move != "none":
+        assert (ink[0] < full * .5 or move == "type") and (ink[-1] < full * .6 or move == "slam")       # a slam leaves by growing
+        assert ink[int(ly.text.settled[0] * 24) + 1] == pytest.approx(full, rel=.02)
+
+
+def test_text_words_land_on_beats(clips, tmp_path):
+    e = layered([{"text": "one two three", "start": 1, "animate": {"in": "pop", "stagger": "beat"}}], clips, tmp_path, music=clips["beat"])
+    ly = e.layers[0]
+    at = [ly.first / 24 + u["in"] for u in ly.text.units]
+    assert all(min(abs(a - b) for b in e.beat_times()) < 1e-6 for a in at) and np.allclose(np.diff(at), .5, atol=.02)
+
+
+def test_times_can_point_at_clips_and_beats(clips, tmp_path):
+    e = edit({"clips": [{"src": clips["a"]}, {"src": clips["b"]}], "cuts": ["shockwave"], "music": clips["beat"],
+              "layers": [{"shape": "rect", "start": "clip 2", "end": "clip 2 end - 0.5"}, {"shape": "rect", "start": "beat 3"}]}, tmp_path)
+    t0, n, _ = e.spans[0]
+    assert e.layers[0].first == t0 + n // 2 and e.layers[0].first + e.layers[0].n == e.total - 12
+    assert e.layers[1].first / 24 == pytest.approx(1.1, abs=.03)
+
+
+def test_layer_sound_is_off_and_never_wakes_the_clips(clips, tmp_path):
+    ly = {"src": clips["a"], "size": .3}
+    plan = {"volume": 0, "clips": [{"src": clips["b"]}]}
+    assert not any(s.any() for s in edit({**plan, "layers": [ly]}, tmp_path).stems())
+    loud = edit({**plan, "layers": [{**ly, "volume": .5, "start": 1, "dur": 1}]}, tmp_path).stems()[0]
+    assert not loud[:SR - 10].any() and loud[int(1.5 * SR):int(1.6 * SR)].any() and not loud[2 * SR + 10:].any()
+
+
+def test_footage_inside_text(clips, tmp_path):
+    e = layered([{"src": clips["b"], "matte": {"text": "HI", "size": .6, "font": "anton"}}], clips, tmp_path)
+    base, out = next(e.frames()), next(e.picture())
+    changed = (base != out).any(-1).mean()
+    assert .03 < changed < .4
+
+
+def test_camera_speed_and_look_on_a_clip(clips, tmp_path):
+    e = edit({"clips": [{"src": clips["a"], "speed": [[0, 1], [1, 1], [1.2, .25], [3, .25]], "look": "noir",
+                         "camera": {"zoom": [[0, 1], [-.1, 2]], "x": 0}}]}, tmp_path)
+    c = e.clips[0]
+    assert c.n > 72 * 2 and c.map.rate[-1] == pytest.approx(.25)
+    assert not c.plain
+    f = list(e.frames())
+    assert len(f) == e.total and np.abs(f[40].astype(int).max(-1) - f[40].min(-1)).mean() < 3         # noir is grey
+    with pytest.raises(HardcutError, match="not both"):
+        edit({"clips": [{"src": clips["a"], "speed": .5, "fx": ["hero-ramp"]}]}, tmp_path)
+
+
+def test_look_in_memory_matches_the_cube(clips):
+    from hardcut.looks import apply
+    rng = np.random.default_rng(1).integers(0, 256, (40, 40, 3), np.uint8)
+    p = {"halation": 0, "grain": 0, "vignette": 0, "strength": 1}
+    want = np.clip(RECIPES["teal-orange"].fn(rng / 255), 0, 1) * 255
+    assert np.abs(apply(rng, "teal-orange", p, 0) - want).max() <= .51
+
+
+def test_a_plan_can_hold_another_plan(clips, tmp_path):
+    inner = tmp_path / "inner.json"
+    inner.write_text(json.dumps({"clips": [{"src": clips["a"], "out": 1}, {"src": clips["b"], "out": 1}]}))
+    e = edit({"clips": [{"src": str(inner)}], "layers": [{"src": str(inner), "size": .3}]}, tmp_path)
+    assert e.total == 48 and len(e.nested) == 1
+    inner.write_text(json.dumps({"clips": [{"src": "inner.json"}]}))
+    with pytest.raises(HardcutError, match="contains itself"):
+        edit({"clips": [{"src": str(inner)}]}, tmp_path)
+
+
+def test_transparent_video_keeps_its_holes(clips, tmp_path):
+    p = str(tmp_path / "a.mov")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=red:size=64x36:rate=24:d=1,format=rgba,colorchannelmixer=aa=0.5",
+                    "-c:v", "prores_ks", "-profile:v", "4", "-pix_fmt", "yuva444p10le", p], check=True)
+    s = layered([{"src": p}], clips, tmp_path).layers[0].sprite(3)[2]
+    assert s[90, 160, 3] == pytest.approx(.5, abs=.02) and s[90, 160, 0] == pytest.approx(.5, abs=.03)
+
+
+def test_adjust_layer_stays_inside_its_mask(clips, tmp_path):
+    e = layered([{"adjust": {"exposure": -3}, "mask": {"x": .25, "w": .5}}], clips, tmp_path)
+    a, b = next(e.frames()), next(e.picture())
+    assert (a[:, W // 2 + 2:] == b[:, W // 2 + 2:]).all() and b[:, :W // 2 - 2].mean() < a[:, :W // 2 - 2].mean() * .5
+
+
+def test_music_can_drive_a_setting(clips, tmp_path):
+    e = layered([{"shape": "ellipse", "w": .2, "scale": {"sound": "all", "from": 1, "to": 2}}], clips, tmp_path, music=clips["beat"])
+    t = e.layers[0].t["scale"]
+    assert min(t(.12 + i / 2) for i in range(5)) > 1.5 > 1.2 > t(.52)
+
+
+@pytest.mark.parametrize("layer,words", [
+    ({"text": "a", "src": "b"}, "exactly one"),
+    ({"text": "a", "colour": "#fff"}, "unknown key colour"),
+    ({"text": "a", "color": "redd"}, "#rrggbb"),
+    ({"text": "a", "font": "No Such Font 77"}, "No font called"),
+    ({"text": "a", "start": 9}, "but the edit is"),
+    ({"text": "a", "start": "clip 4"}, "no clip 4"),
+    ({"text": "a", "blend": "burny"}, "unknown blend"),
+    ({"text": "one two", "dur": .3, "animate": {"in": "pop"}}, "need"),
+    ({"text": "\U0001F525"}, "image layer"),
+    ({"shape": "rect", "scale": {"sound": "bass"}}, "needs music"),
+    ({"adjust": {"exposure": 1}, "x": .2}, "does nothing"),
+    ({"src": "gone.png"}, "No such file"),
+])
+def test_layer_mistakes_get_a_useful_answer(layer, words, clips, tmp_path):
+    with pytest.raises(HardcutError, match=words):
+        layered([layer], clips, tmp_path)
+
+
+def test_handoff_carries_layers(clips, tmp_path):
+    from hardcut import handoff
+    e = layered([{"adjust": {"exposure": -1}}, {"name": "title", "text": "HI", "start": 1, "dur": 1, "blend": "screen"}], clips, tmp_path)
+    r = handoff.build(e, str(tmp_path / "pkg"))
+    top = ET.parse(r["timeline"]).getroot().findall(".//video/track")[-1]
+    clip = top.find("clipitem")
+    assert (clip.find("start").text, clip.find("end").text, clip.find("compositemode").text) == ("24", "48", "screen")
+    assert probe(os.path.join(tmp_path, "pkg", "layers", "01_title.mov"))["alpha"] and r["not_carried_over"] == ["layer 1"]
+
+
+def test_watch_finds_the_shots(clips, tmp_path):
+    from hardcut import eyes
+    p = str(tmp_path / "joined.mp4")
+    edit({"clips": [{"src": clips["a"], "out": 1.5}, {"src": clips["b"], "out": 1}, {"src": clips["mute"], "out": 2}]}, tmp_path).render(p)
+    r = eyes.watch([p], str(tmp_path / "w"))
+    assert [s["in"] for s in r["files"][0]["shots"]] == [0, 1.5, 2.5]
+    assert all(s["in"] <= s["peak"] <= s["out"] for s in r["files"][0]["shots"]) and os.path.isfile(r["sheets"][0])
+
+
+def test_review_finds_what_is_wrong(clips, tmp_path, capsys):
+    joined = str(tmp_path / "joined.mp4")
+    edit({"clips": [{"src": clips["a"], "out": 1.5}, {"src": clips["b"], "out": 1.5}]}, tmp_path).render(joined)
+    plan = {"clips": [{"src": joined, "out": 1.6}, {"src": clips["mute"], "out": 1.5}],           # 0.1s of the next shot leaks in
+            "layers": [{"text": "far too many words to read in so little time here", "size": .05, "start": 1.8, "dur": 1},
+                       {"text": "OFF", "x": 0, "y": .1, "start": 1.8}]}
+    p = tmp_path / "p.json"
+    p.write_text(json.dumps(plan))
+    assert cli.main(["edit", str(p), "-o", str(tmp_path / "o.mp4"), "--review", str(tmp_path / "rv")]) == 0
+    r = json.loads(capsys.readouterr().out)["review"]
+    said = " | ".join(f["what"] for f in r["findings"])
+    assert "beside a cut" in said and "words readable" in said and "runs off" in said and os.path.isfile(r["sheets"][0])
+    assert cli.main(["check", str(p)]) == 0
+    c = json.loads(capsys.readouterr().out)
+    assert c["cuts"][0]["at"] == pytest.approx(1.583, abs=.03) and c["size"] == [W, H]
+
+
+def test_beats_finds_the_drop(tmp_path):
+    from hardcut import beats
+    n = SR * 16
+    t = np.arange(n) / SR
+    x = np.random.default_rng(0).normal(0, .004, n)
+    for i in range(32):                                          # a tick on every beat, and from 8s on a heavy bass
+        a = int((.1 + i / 2) * SR)
+        x[a:a + 3000] += np.random.default_rng(i).normal(0, .1, 3000)[:n - a] * np.exp(-np.arange(min(3000, n - a)) / 700)
+        if i >= 16:
+            m = min(20000, n - a)
+            x[a:a + m] += .6 * np.sin(2 * np.pi * 55 * t[:m]) * np.exp(-np.arange(m) / 14000)
+    p = str(tmp_path / "song.wav")
+    write_wav(p, np.stack([x, x], 1).astype(np.float32))
+    r = beats.find(p)
+    assert len(r["drops"]) == 1 and r["drops"][0] == pytest.approx(8.1, abs=.04)
+    assert r["sections"][-1]["level"] == "loud" and r["sections"][-1]["from"] == pytest.approx(8.1, abs=.6)
