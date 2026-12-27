@@ -1,4 +1,5 @@
 """Layers: pictures, video, text, shapes and adjustments stacked over the cut, each with keyframes, a mask and a blend mode."""
+import collections
 import math
 import os
 
@@ -6,10 +7,13 @@ import cv2
 import numpy as np
 from PIL import Image, ImageCms, ImageOps
 
+from . import colour as tint
 from . import looks, vision
 from .fx import clamp, vignette
 from .keys import Track
 from .media import HardcutError, probe, read_layer
+from .overlays import KEYS as OVERLAY_KEYS
+from .overlays import Overlay
 from .text import Text, colour
 
 STILLS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
@@ -21,7 +25,7 @@ TUNE = {"exposure": (-6, 6, 0), "contrast": (0, 4, 1), "saturation": (0, 4, 1), 
 MASK = {"x": (-3, 4, .5), "y": (-3, 4, .5), "w": (0, 6, 1), "h": (0, 6, 1), "radius": (0, 1, 0), "rotate": (-7200, 7200, 0),
         "feather": (0, 1, 0), "progress": (0, 1, 1), "angle": (-360, 360, 0), "opacity": (0, 1, 1)}
 COMMON = {"start", "end", "dur", "blend", "mask", "matte", "shadow", "glow", "look", "graded", "anchor", "motion_blur", "name",
-          "behind", "only", "follow", "outline",
+          "behind", "only", "follow", "outline", "trail", "colors",
           *MOTION, *TUNE}
 BLENDS = {
     "normal": None,
@@ -93,7 +97,13 @@ def shape_map(kind, w, h, v, unit):
 
 
 def subject(v, name):
-    """'person', true or {"model": "any", "pick": [0.3, 0.5]} -> (model, pick)"""
+    """'person', true or {"model": "any", "pick": [0.3, 0.5]} -> (model, pick). {"depth": 0.6} -> ("depth", 0.6)"""
+    if isinstance(v, dict) and "depth" in v:
+        d = v["depth"]
+        spot = isinstance(d, list) and len(d) == 2 and all(isinstance(q, (int, float)) and 0 <= q <= 1 for q in d)
+        if set(v) != {"depth"} or not (spot or isinstance(d, (int, float)) and 0 <= d <= 1):
+            raise HardcutError(f"{name}: depth is a distance from 0 (far) to 1 (near), or a place in the picture such as [0.4, 0.6].")
+        return "depth", tuple(d) if spot else float(d)
     v = {"model": "person" if v is True else v} if not isinstance(v, dict) else dict(v)
     pick = v.pop("pick", None)
     model = v.pop("model", "person")
@@ -221,12 +231,12 @@ class Layer:
             raise HardcutError(f"layer {i + 1}: expected an object, got {d!r}")
         self.d, self.ed = d, ed
         self.name = f"layer {i + 1}" + (f" ({d['name']})" if d.get("name") else "") + (" matte" if parent else "")
-        kinds = [k for k in ("src", "text", "shape", "adjust") if k in d]
+        kinds = [k for k in ("src", "text", "shape", "adjust", "overlay") if k in d]
         if len(kinds) != 1:
-            raise HardcutError(f"{self.name}: needs exactly one of src, text, shape or adjust.")
+            raise HardcutError(f"{self.name}: needs exactly one of src, text, shape, overlay or adjust.")
         self.kind = kinds[0]
-        own = {"src": {"src", "in", "speed", "loop", "volume", "size", "focus", "cutout"}, "text": Text.KEYS,
-               "shape": {"shape", "color", "w", "h", "radius", "gradient"}, "adjust": {"adjust"}}[self.kind]
+        own = {"src": {"src", "in", "speed", "loop", "volume", "size", "focus", "cutout", "auto", "match"}, "text": Text.KEYS,
+               "shape": {"shape", "color", "w", "h", "radius", "gradient"}, "adjust": {"adjust"}, "overlay": OVERLAY_KEYS}[self.kind]
         bad = set(d) - COMMON - own
         if bad:
             raise HardcutError(f"{self.name}: unknown key {', '.join(sorted(bad))}. A {self.kind} layer takes "
@@ -256,15 +266,24 @@ class Layer:
             if not isinstance(d["adjust"], dict):
                 raise HardcutError(f"{self.name}: adjust is an object, such as {{\"exposure\": -0.5, \"look\": \"noir\"}}.")
             src = {**d, **d["adjust"]}
-            bad = set(d["adjust"]) - set(TUNE) - {"look", "blur"}
+            bad = set(d["adjust"]) - set(TUNE) - {"look", "blur", "colors"}
             if bad:
                 raise HardcutError(f"{self.name}: adjust has no setting {', '.join(sorted(bad))}. "
-                                   f"Known: {', '.join(TUNE)}, blur, look.")
+                                   f"Known: {', '.join(TUNE)}, colors, blur, look.")
             if "blur" in d["adjust"]:
                 self.t["blur"] = Track(d["adjust"]["blur"], f"{self.name} blur", 0, .5, **kw)
         self.tune = tracks(src, TUNE, self.name, **kw)
         self.look = ed.look_of(src["look"], self.name) if src.get("look") else None
-        self.blend = d.get("blend", "normal")
+        self.colors = tint.check(src["colors"], self.name) if src.get("colors") else None
+        self.grade = None                                   # auto and match, worked out when first needed
+        self.trail, self.past = None, collections.deque()
+        if d.get("trail"):
+            tr = {} if d["trail"] is True else dict(d["trail"])
+            if set(tr) - {"copies", "gap", "fade", "color"}:
+                raise HardcutError(f"{self.name}: trail takes copies, gap, fade and color.")
+            self.trail = (int(clamp(int(tr.get("copies", 5)), 1, 12)), max(1, int(round(float(tr.get("gap", .06)) * f))),
+                          clamp(float(tr.get("fade", .7))), colour(tr["color"], f"{self.name} trail")[:3] if tr.get("color") else None)
+        self.blend = d.get("blend", "screen" if self.kind == "overlay" else "normal")
         if self.blend not in BLENDS:
             raise HardcutError(f"{self.name}: unknown blend {self.blend!r}. Use {', '.join(BLENDS)}.")
         self.mask = Mask(d["mask"], self.name, kw, self) if d.get("mask") else None
@@ -312,7 +331,7 @@ class Layer:
         return info
 
     def _open_adjust(self, kw):
-        for k in ("matte", "shadow", "glow", "blend", "turn", "tilt", "x", "y", "scale", "rotate", "follow", "outline"):
+        for k in ("matte", "shadow", "glow", "blend", "turn", "tilt", "x", "y", "scale", "rotate", "follow", "outline", "trail"):
             if k in self.d:
                 raise HardcutError(f"{self.name}: an adjust layer covers the frame, so {k} does nothing on it. Use a mask to "
                                    "limit where it works.")
@@ -330,6 +349,9 @@ class Layer:
                 raise HardcutError(f"{self.name}: gradient is [\"#from\", \"#to\", angle].")
             self.grad = (colour(g[0]), colour(g[1]), math.radians(float(g[2]) if len(g) > 2 else 0))
         self.memo = (None, None)
+
+    def _open_overlay(self, kw):
+        self.over = Overlay(self.d, self.ed.size, self.name)
 
     def _open_text(self, kw):
         beats = [b - self.first / float(self.ed.fps) for b in self.ed.beat_times()] if "beat" in str(self.d.get("animate")) else []
@@ -438,6 +460,8 @@ class Layer:
         if self.kind == "text":
             c = self.text.canvas(t, 1 / float(self.ed.fps))
             return c, 1.0, (self.text.w, self.text.h), self.text.pad
+        if self.kind == "overlay":
+            return self.over.frame(t, 1 / float(self.ed.fps)), self.over.unit, self.over.box, 0
         if self.kind == "shape":
             v = {q: self.dims[q](t) if q in self.dims else None for q in ("w", "h", "radius")}
             w = (1 if v["w"] is None else v["w"]) * W
@@ -481,7 +505,51 @@ class Layer:
             m = np.array([[rx[0], rx[1], 0], [ry[0], ry[1], 0], [rz[0] / f, rz[1] / f, 1]]) @ m
         return np.array([[1, 0, v["x"] * W - .5], [0, 1, v["y"] * H - .5], [0, 0, 1]]) @ m
 
+    def _graded(self, rgb, k, t):
+        """The layer's own colour, in the order an editor works: correct, match, single colours, taste, look."""
+        if self.kind == "src" and (self.d.get("auto") or self.d.get("match")):
+            if self.grade is None:
+                self.grade = self.ed.correction(self.d, self.name, lambda: self._sample())
+            for fn in self.grade:
+                rgb = fn(rgb)
+        if self.colors:
+            rgb = tint.recolour(rgb, self.colors)
+        rgb = tune(rgb, {q: tr(t) for q, tr in self.tune.items()})
+        return looks.apply(rgb, *self.look, k) if self.look else rgb
+
+    def _sample(self):
+        if self.img is not None:
+            px = cv2.resize(self.img, (160, 160), interpolation=cv2.INTER_AREA).reshape(-1, 4)
+            return px[px[:, 3] > 128][:, :3].astype(np.float32) / 255
+        return tint.sample(self.info, self.cin, self.length * self.rate)
+
     def sprite(self, k, clean=None):
+        """The layer with its trail: (x, y, premultiplied float32 RGBA), or None."""
+        s = self._one(k, clean)
+        if not self.trail:
+            return s
+        copies, gap, fade, c = self.trail
+        if self.past and self.past[-1][0] != k - 1:
+            self.past.clear()                                               # we jumped: old copies no longer belong
+        olds = [p for q, p in self.past if p is not None and q in {k - gap * i for i in range(1, copies + 1)}]
+        self.past.append((k, s))
+        while len(self.past) > copies * gap:
+            self.past.popleft()
+        W, H = self.ed.size
+        out = np.zeros((H, W, 4), np.float32)
+        for i, (x, y, p) in enumerate([*olds, *([s] if s else [])]):
+            last = s and i == len(olds)
+            if not last:
+                p = p * (fade * (i + 1) / (len(olds) + 1))
+                if c:
+                    grey = p[..., :3] @ np.float32([.3, .59, .11])
+                    p = np.dstack([grey * .6 + p[..., 3] * .4] * 3 + [p[..., 3]]) * np.float32([*c, 1])
+            dst = out[y:y + p.shape[0], x:x + p.shape[1]]
+            dst *= 1 - p[..., 3:]
+            dst += p
+        return (0, 0, out) if out[..., 3].any() else None
+
+    def _one(self, k, clean=None):
         """Layer frame k alone: (x, y, premultiplied float32 RGBA), or None when nothing shows. clean: the cut without layers."""
         W, H = self.ed.size
         dt = 1 / float(self.ed.fps)
@@ -504,15 +572,12 @@ class Layer:
         op = clamp(a["opacity"])
         if op <= 0 or a["scale"] <= .001 and b["scale"] <= .001:
             return None
-        if self.tune or self.look:
-            v = {q: tr(t) for q, tr in self.tune.items()}
+        if self.tune or self.look or self.colors or self.d.get("auto") or self.d.get("match"):
             if img.dtype != np.uint8:
                 al = img[..., 3:]
                 rgb = np.clip(img[..., :3] / np.maximum(al, 1e-3) * 255 + .5, 0, 255).astype(np.uint8)
                 img = np.dstack([rgb, np.clip(al * 255 + .5, 0, 255).astype(np.uint8)])
-            rgb = tune(np.ascontiguousarray(img[..., :3]), v)
-            if self.look:
-                rgb = looks.apply(rgb, *self.look, k)
+            rgb = self._graded(np.ascontiguousarray(img[..., :3]), k, t)
             img = np.dstack([rgb, img[..., 3]])
         h, w = img.shape[:2]
         solid = img.dtype == np.uint8 and (self.info["alpha"] is False and not self.cutout if self.kind == "src" and self.img is None else img[..., 3].min() == 255)
@@ -629,9 +694,7 @@ class Layer:
             return base
         t = k / float(self.ed.fps)
         W, H = self.ed.size
-        out = tune(base, {q: tr(t) for q, tr in self.tune.items()})
-        if self.look:
-            out = looks.apply(out, *self.look, frame)
+        out = self._graded(base, frame, t)
         soft = self.t["blur"](t) * min(W, H) if "blur" in self.t else 0
         if soft > 14:                                                   # a wide blur looks the same made at quarter size
             q = cv2.resize(out, (W // 4, H // 4), interpolation=cv2.INTER_AREA)

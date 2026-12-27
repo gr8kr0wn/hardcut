@@ -83,7 +83,8 @@ def read_frames(info, start, count, size, fps, focus=None, skip=0.0):
     x = follow([[t - skip, f] for t, f in focus]) if focus else "0.5"
     vf = (f"fps={fps},scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos+accurate_rnd"
           f":in_color_matrix={info['matrix']},crop={w}:{h}:x='clip(iw*({x})-ow/2,0,iw-ow)',format=rgb24")
-    p = subprocess.Popen([need("ffmpeg"), "-v", "error", "-ss", f"{start:.6f}", "-i", info["path"], "-an", "-vf", vf,
+    still = ["-loop", "1", "-framerate", str(fps)] if info.get("still") else ["-ss", f"{start:.6f}"]
+    p = subprocess.Popen([need("ffmpeg"), "-v", "error", *still, "-i", info["path"], "-an", "-vf", vf,
                           "-frames:v", str(count), "-f", "rawvideo", "-"], stdout=subprocess.PIPE)
     n, last = w * h * 3, None
     try:

@@ -24,6 +24,8 @@ MODELS = {
 }
 SURE = {"light": (60, 170), "person": (60, 175), "any": (28, 105)}        # where a doubtful pixel starts, and stops, being the subject
 FACE = "face_yunet.onnx"
+DEPTH = ("https://github.com/fabio-sim/Depth-Anything-ONNX/releases/download/v2.0.0/", "depth_anything_v2_vits_dynamic.onnx",
+         "46c4e8eeda3a27f34701831b6a2ec7753d7b38779b215acb5633424703deed8f", 99)
 
 
 def cache():
@@ -31,35 +33,84 @@ def cache():
 
 
 def model_path(name):
+    if name == "depth":
+        return _fetch(name, *DEPTH)
     file, _, _, _, digest, mb = MODELS[name]
-    if digest is None:
-        return os.path.join(HERE, file)
+    return os.path.join(HERE, file) if digest is None else _fetch(name, URL, file, digest, mb)
+
+
+def _fetch(name, url, file, digest, mb):
     path = os.path.join(cache(), "models", file)
     if os.path.isfile(path):
         return path
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    print(f"Fetching the {name} cutout model once, {mb} MB ...", file=sys.stderr)
+    print(f"Fetching the {name} model once, {mb} MB ...", file=sys.stderr)
     part, h = f"{path}.{os.getpid()}.part", hashlib.sha256()
     try:
-        with urllib.request.urlopen(URL + file, timeout=60) as r, open(part, "wb") as f:
+        with urllib.request.urlopen(url + file, timeout=60) as r, open(part, "wb") as f:
             while chunk := r.read(1 << 20):
                 h.update(chunk)
                 f.write(chunk)
         if h.hexdigest() != digest:
-            raise HardcutError(f"The {name} model arrived damaged. Try again, or use the built-in one: \"light\".")
+            raise HardcutError(f"The {name} model arrived damaged. Try again" + ("." if name == "depth" else ", or use the built-in one: \"light\"."))
         os.replace(part, path)
     except OSError as e:
-        raise HardcutError(f"Could not fetch the {name} model ({e}). Go online once, or use the built-in one: \"light\".") from None
+        raise HardcutError(f"Could not fetch the {name} model ({e}). Go online once"
+                           + ("." if name == "depth" else ", or use the built-in one: \"light\".")) from None
     finally:
         if os.path.exists(part):
             os.remove(part)
     return path
 
 
+LOADED = {}
+
+
+def run_model(name, x):
+    if name not in LOADED:
+        path = model_path(name)
+        try:
+            import onnxruntime as ort
+            o = ort.SessionOptions()
+            o.log_severity_level = 3
+            s = ort.InferenceSession(path, o, providers=["CPUExecutionProvider"])
+            key = s.get_inputs()[0].name
+            fn = lambda v: s.run(None, {key: v})[0]                                  # noqa: E731
+        except ImportError:
+            net = cv2.dnn.readNetFromONNX(path)
+
+            def fn(v):
+                net.setInput(v)
+                return net.forward(net.getUnconnectedOutLayersNames()[0])
+        LOADED.clear()                                                               # one at a time: they are large
+        LOADED[name] = fn
+    return LOADED[name](x)
+
+
+def nearness(img):
+    """uint8 RGB -> float32 map, larger is nearer, no fixed scale. Kept on disk like the cutouts."""
+    h, w = img.shape[:2]
+    z = 518 / max(h, w)
+    size = (max(14, round(w * z / 14) * 14), max(14, round(h * z / 14) * 14))
+    small = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+    folder = os.path.join(cache(), "mattes", "depth")
+    path = os.path.join(folder, hashlib.sha1(small.tobytes() + str(size).encode()).hexdigest() + ".npy")
+    try:
+        return np.load(path).astype(np.float32)
+    except (OSError, ValueError):
+        pass
+    x = ((small.astype(np.float32) / 255 - np.float32(STAT[0])) / np.float32(STAT[1])).transpose(2, 0, 1)[None]
+    y = np.asarray(run_model("depth", x)).squeeze().astype(np.float32)
+    try:
+        os.makedirs(folder, exist_ok=True)
+        np.save(path, y.astype(np.float16))
+    except OSError:
+        pass
+    return y
+
+
 class Cutter:
     """Subject or not, for one picture. Raw answers are kept on disk, so a second render is quick."""
-
-    loaded = {}
 
     def __init__(self, name):
         if name not in MODELS:
@@ -67,24 +118,7 @@ class Cutter:
         self.name, self.size = name, MODELS[name][1]
 
     def _run(self, x):
-        if self.name not in self.loaded:
-            path = model_path(self.name)
-            try:
-                import onnxruntime as ort
-                o = ort.SessionOptions()
-                o.log_severity_level = 3
-                s = ort.InferenceSession(path, o, providers=["CPUExecutionProvider"])
-                key = s.get_inputs()[0].name
-                fn = lambda v: s.run(None, {key: v})[0]                              # noqa: E731
-            except ImportError:
-                net = cv2.dnn.readNetFromONNX(path)
-
-                def fn(v):
-                    net.setInput(v)
-                    return net.forward(net.getUnconnectedOutLayersNames()[0])
-            Cutter.loaded.clear()                                                    # one at a time: they are large
-            Cutter.loaded[self.name] = fn
-        return self.loaded[self.name](x)
+        return run_model(self.name, x)
 
     def __call__(self, img):
         """uint8 RGB of any size -> uint8 square map."""
@@ -136,6 +170,18 @@ def mattes(frames, name, every=1, pick=None):
     if pick is not None:
         _keep_one(raw, fresh, grey, pick)
 
+    both = settle(raw, fresh, grey)
+    # half sure is sure enough inside a body: nobody should look like a ghost
+    lo, hi = SURE[name]
+    curve = np.clip((np.arange(256) - lo) / (hi - lo), 0, 1)
+    curve = (curve * curve * (3 - 2 * curve) * 255 + .5).astype(np.uint8)
+    return np.stack([curve[np.clip(m + .5, 0, 255).astype(np.uint8)] for m in both])
+
+
+def settle(raw, fresh, grey, hold=.55):
+    """Maps that hold still where the picture does, filled in where raw is None. fresh[k]: another shot begins at k."""
+    n = len(raw)
+
     def sweep(order, step):
         out, prev = [None] * n, None
         for k in order:
@@ -146,17 +192,12 @@ def mattes(frames, name, every=1, pick=None):
                 old = _pull(out[k - step], fl)
                 miss = np.abs(_pull(grey[k - step].astype(np.float32), fl) - grey[k])
                 trust = np.clip(1 - cv2.blur(miss, (9, 9)) / 18, 0, 1)
-                m = old if m is None else m + (old - m) * trust * .55
+                m = old if m is None else m + (old - m) * trust * hold
             out[k] = m
             prev = k
         return out
     a, b = sweep(range(n), 1), sweep(range(n - 1, -1, -1), -1)
-    # half sure is sure enough inside a body: nobody should look like a ghost
-    lo, hi = SURE[name]
-    curve = np.clip((np.arange(256) - lo) / (hi - lo), 0, 1)
-    curve = (curve * curve * (3 - 2 * curve) * 255 + .5).astype(np.uint8)
-    return np.stack([curve[np.clip((p if q is None else q if p is None else (p + q) / 2) + .5, 0, 255).astype(np.uint8)]
-                     for p, q in zip(a, b)])
+    return [p if q is None else q if p is None else (p + q) / 2 for p, q in zip(a, b)]
 
 
 def _keep_one(raw, fresh, grey, pick):

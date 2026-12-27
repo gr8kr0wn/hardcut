@@ -19,7 +19,8 @@
 | `src` image, video or another plan (`.json`) | `size`: `cover`, `contain` or a share of the frame's width. `in`, `speed`, `loop`, `focus`. `volume` is 0: leave it, unless the person wants that sound |
 | `text` | see below |
 | `shape`: `rect` or `ellipse` | `w`, `h` as shares of the frame (`w` alone makes a square or circle), `radius`, `color`, `gradient: ["#a", "#b", angle]` |
-| `adjust`: changes everything under it | `exposure` in stops, `contrast`, `saturation`, `temperature` and `tint` (-1 to 1), `vignette`, `blur`, `look` |
+| `overlay`: light and weather, made in code | `light-leak`, `dust`, `sparks`, `flare`, `rain`, `snow`, `bokeh`, `fog`. `amount` (up to 3), `color`, `speed`, `seed`, `from` ([x, y] where sparks start) |
+| `adjust`: changes everything under it | `exposure` in stops, `contrast`, `saturation`, `temperature` and `tint` (-1 to 1), `vignette`, `blur`, `look`, `colors` |
 
 ## Settings every layer has
 
@@ -27,13 +28,15 @@
   the edit). Prefer clips and beats to numbers: they stay right when a cut moves.
 - **Place:** `x`, `y` (0 to 1, where its middle sits), `scale`, `rotate`, `anchor` ([0, 0.5] holds the left edge still).
   `turn` and `tilt` rotate it in 3D, in degrees. `opacity`. `blur` (share of the frame's short side).
-- **Colour:** the `adjust` settings work on any single layer too, and `look`.
+- **Colour:** the `adjust` settings work on any single layer too, and `look`. `src` layers also take `auto` and `match`.
 - **`blend`:** normal, add, screen, lighten, multiply, darken, overlay, soft-light, hard-light, difference.
   Light on black (sparks, leaks, flares): `screen`. Paper, dust and shadows on white: `multiply`.
 - **`mask`:** `{"shape": "rect" | "ellipse" | "wipe", "x", "y", "w", "h", "radius", "rotate", "feather", "invert"}`, measured on the layer
   itself, or on the frame with `"space": "frame"`. A wipe uses `progress` 0 to 1 and `angle`.
 - **`matte`:** another layer whose shape this one is seen through. Footage inside text: `{"src": "fire.mp4", "matte": {"text": "RUN", "size": 0.5}}`.
 - `shadow` (`true`, or `x`, `y`, `blur`, `color`), `glow` 0 to 3, `motion_blur: false` to switch it off.
+- **`trail`**: `true`, or `{"copies": 5, "gap": 0.06, "fade": 0.7, "color": "#30c8ff"}`. The layer leaves copies of where it was, so it must move.
+  Best on a title flying in, or on a `cutout` of someone running over their own shot.
 - **`graded: true`** puts it under the plan's `look`. Otherwise layers sit on top of the grade, so white text stays white. For B-roll that must
   match, give the layer the same `look`.
 
@@ -48,6 +51,8 @@
 - Several people: `{"model": "person", "pick": [0.3, 0.5]}` keeps the one standing nearest to that place.
 - On two CPU cores `person` needs roughly 0.5s a frame and `any` 1.5s. Keep these layers to the seconds that need them. Answers are
   remembered, so later renders of the same shot are fast; a preview and a full render are different sizes, so each pays once.
+- `"behind": {"depth": 0.4}`: everything nearer than that stands in front of the layer. 0 is the far wall, 1 the nearest thing. Or point at the thing
+  that should be in front: `{"depth": [0.7, 0.5]}`. For cars, furniture, trees, streets: anything that is not a person. Edges are softer than a cutout's.
 - Look at every cutout. Expect trouble with motion blur, dark clothes on dark walls, wispy hair, and a subject that is not the obvious one.
 
 Make it read: put the word where the subject covers part of one or two letters, never most of the word. Big, two to five letters, a colour that
@@ -94,7 +99,19 @@ video stay between 8% and 80% of the height.
 
 - `camera`: `{"zoom": [[0, 1], [-0.01, 1.4, "ease-in"]], "x": 0.6, "y": 0.4, "rotate": 0}`. `x`, `y` are the point it looks at.
 - `speed`: `0.5`, or a curve on the source's own seconds: `[[0, 2], [1, 2], [1.2, 0.3, "snappy"]]`.
-- `look` and the colour settings above, for one shot.
+- `look` and the colour settings above, for one shot. They happen in this order: `depth`, moves, `camera`, `auto`, `match`, `colors`, settings, `look`.
+- **`auto`**: `true` or a strength up to 1. Fixes black, white, colour cast and brightness. Night stays night. Use it on phone footage, not on film.
+- **`match`**: `"clip 1"`, or a picture or video, or `{"to": "clip 1", "strength": 0.6}`. Gives this shot the light and colour of that one. Match every shot
+  in a scene to the best one. It copies colour, not weather: a noon shot will not become dusk.
+- **`colors`**: a list of rules. `{"pick": "red", "to": "#2060ff"}` repaints, `{"keep": "red"}` greys out the rest, `{"pick": "green", "saturation": 0.5, "hue": 10,
+  "light": -0.2}` nudges. Colours are red, orange, yellow, green, cyan, blue, purple, pink, skin, a `#hex` from the shot, or a list. `range` (degrees of hue, about 24) widens it.
+  Red, orange, yellow and pink leave skin alone; `"protect_skin": false` stops that. It picks by colour only, so everything of that colour changes. To change
+  one thing, put the rule on an `adjust` layer with a mask, `follow` or `only`. White, grey and black cannot be picked.
+- **`depth`**: a camera and a lens inside a flat picture, photo or video.
+  `{"push": [[0, 0], [-0.01, 0.6]], "x": [[0, -0.5], [-0.01, 0.5]]}` flies in while sliding sideways. `push` 0 to 1; `x`, `y` -1 to 1.
+  `{"focus": [[0, [0.7, 0.4]], [1.5, [0.7, 0.4]], [2.2, [0.3, 0.4], "ease"]], "aperture": 0.7}` pulls focus from one thing to another. `focus` is a place, or a
+  distance from 0 far to 1 near. Start gently: past `x` 0.6 or `push` 0.7 the filled-in background and stretched edges begin to show.
+  Hair, glass and thin wires suffer first. The depth model (99 MB) is fetched once. On two cores expect about 2 seconds a frame at 1080p.
 - `src` can be another plan, to reuse a finished section.
 
 ## Things worth stealing
@@ -102,4 +119,7 @@ video stay between 8% and 80% of the height.
 - **Eyelids:** two black `rect` layers, `y` 0 and 1, anchored to the edges, `h` from 0.38 to 0.13. Close them just before a drop.
 - **Split screen on the beat:** three video layers starting at `beat 9`, `beat 10`, `beat 11`, each sliding in from its own side over an `adjust` scrim.
 - **Words in the silence:** if the music goes quiet before the drop, one word a beat there is louder than any effect.
+- **Living photo:** two beats of a still in black and white, then on the beat colour comes back and the camera starts to move through it.
+- **Weather with depth:** the same rain twice, one `behind` the person with `amount` 1.6, one in front with 0.7 and another `seed`.
+- **Paint on the beat:** three `adjust` layers a beat long, each with its own `colors`.
 - **Loop:** end on the picture the edit opens with.

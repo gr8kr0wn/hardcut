@@ -11,14 +11,15 @@ import cv2
 import numpy as np
 
 from . import beats as beatlib
-from . import camera, cuts, looks, sfx, speed, vision  # noqa: F401  (importing registers the recipes)
+from . import camera, colour, cuts, depth, looks, sfx, speed, vision  # noqa: F401  (importing registers the recipes)
 from .fx import Pose, Retimer, clamp, shoot
 from .media import SR, HardcutError, Writer, mux, probe, read_audio, read_frames, standard_fps, write_wav
 from .keys import Track
-from .layers import TUNE, Layer, tracks, tune
+from .layers import STILLS, TUNE, Layer, load_still, tracks, tune
 from .registry import get
 
-CLIP_KEYS = {"src", "in", "out", "fx", "gain", "beats", "focus", "camera", "speed", "look", *TUNE}
+CLIP_KEYS = {"src", "in", "out", "fx", "gain", "beats", "focus", "camera", "speed", "look", "auto", "match", "colors",
+             "depth", *TUNE}
 PLAN_KEYS = {"clips", "cuts", "layers", "look", "music", "fps", "size", "sfx", "output", "snap", "volume"}
 CAMERA = {"zoom": (1, 8, 1), "x": (0, 1, .5), "y": (0, 1, .5), "rotate": (-360, 360, 0)}
 WHEN = re.compile(r"^\s*(clip|beat)\s*(\d+)(\s+end)?\s*(?:([+-])\s*(\d*\.?\d+))?\s*$")
@@ -58,17 +59,18 @@ def spec(x, kind):
 
 
 class Clip:
-    def __init__(self, i, d, fps, size, resolve, tmp, grid=None, lead=0.0, sfx_on=False, look_of=None, sound=None):
+    def __init__(self, i, d, fps, size, resolve, tmp, grid=None, lead=0.0, sfx_on=False, look_of=None, sound=None,
+                 correction=None):
         extra = set(d) - CLIP_KEYS
         if extra:
             raise HardcutError(f"clip {i + 1}: unknown key {', '.join(sorted(extra))}. Known: {', '.join(sorted(CLIP_KEYS))}")
         self.i, self.fps, self.size, self.tmp = i, fps, size, tmp
-        self.info = probe(resolve(d.get("src", "")))
+        self.info = source(resolve(d.get("src", "")), size, tmp)
         if not self.info["video"]:
             raise HardcutError(f"clip {i + 1}: {d['src']} has no picture.")
         dur = self.info["duration"]
         self.start = seconds(d.get("in", 0), f"clip {i + 1} in")
-        end = seconds(d.get("out", dur), f"clip {i + 1} out")
+        end = seconds(d.get("out", self.start + 3 if self.info.get("still") else dur), f"clip {i + 1} out")
         if not 0 <= self.start < end or self.start >= dur:
             raise HardcutError(f"clip {i + 1}: in {self.start:g} and out {end:g} do not fit a {dur:.2f}s file.")
         self.src_n = max(1, int(round((min(end, dur) - self.start) * fps)))
@@ -104,7 +106,8 @@ class Clip:
         self.n = len(self.map.pos) if self.map else self.src_n
         self.beats = [seconds(b) for b in d.get("beats", [])]
         self.d, self.look_of, self.sound = d, look_of, sound
-        self.camera, self.tune, self.look = {}, {}, None
+        self.camera, self.tune, self.look, self.colors, self.space = {}, {}, None, None, None
+        self.correction, self.grade, self.store = correction, None, None
         for r, p, o, at in ([self.speed] if self.speed else []) + self.moves:
             name = effect(r, o, sfx_on)
             if name:
@@ -114,7 +117,7 @@ class Clip:
 
     def dress(self, t0):
         """Camera, colour and look, read once the clip's length and its place on the timeline (t0, seconds) are final."""
-        d, i = self.d, self.i
+        d, i, self.store = self.d, self.i, None
         kw = {"length": self.n / float(self.fps), "sound": lambda band, name: (lambda g: lambda t: g(t + t0))(self.sound(band, name))}
         cam = d.get("camera") or {}
         if not isinstance(cam, dict) or set(cam) - set(CAMERA):
@@ -122,6 +125,27 @@ class Clip:
         self.camera = tracks(cam, CAMERA, f"clip {i + 1} camera", **kw)
         self.tune = tracks(d, TUNE, f"clip {i + 1}", **kw)
         self.look = self.look_of(d["look"], f"clip {i + 1}") if d.get("look") else None
+        self.colors = colour.check(d["colors"], f"clip {i + 1}") if d.get("colors") else None
+        if d.get("depth"):
+            v, focus = depth.read(d["depth"], f"clip {i + 1}")
+            self.space = tracks(v, depth.MOVES, f"clip {i + 1} depth", **kw), focus
+
+    @property
+    def dressed(self):
+        """True when the frames need more than reading."""
+        return bool(self.moves or self.camera or self.tune or self.look or self.colors or self.space or self.d.get("auto") or self.d.get("match"))
+
+    def corrected(self, img):
+        """Auto, then match: the steps that make a shot right before anyone has an opinion."""
+        if self.d.get("auto") or self.d.get("match"):
+            if self.grade is None:
+                self.grade = self.correction(self.d, f"clip {self.i + 1}", self.sample, self.i)
+            for fn in self.grade:
+                img = fn(img)
+        return img
+
+    def sample(self):
+        return colour.sample(self.info, self.start, self.src_n / float(self.fps))
 
     def _focus(self, f):
         """0.3, or [[0, 0.3], [1.5, 0.6]] to follow a subject. Seconds count from the clip's in point."""
@@ -164,12 +188,12 @@ class Clip:
     def plain(self):
         """True when a timeline can point at the camera file itself."""
         i = self.info
-        return not (self.map or self.moves or self.focus or self.camera or self.tune or self.look or i["rotated"]) and (i["width"], i["height"]) == self.size \
+        return not (self.map or self.focus or self.dressed or i.get("still") or i["rotated"]) and (i["width"], i["height"]) == self.size \
             and standard_fps(i["fps"]) == self.fps
 
     def frames(self, first=0, count=None):
         count = self.n - first if count is None else count
-        if self.map is None and not (self.moves or self.camera or self.tune or self.look):
+        if self.map is None and not self.dressed:
             yield from read_frames(self.info, self.start + first / float(self.fps), count, self.size, self.fps,
                                    self.focus, first / float(self.fps))
             return
@@ -181,18 +205,68 @@ class Clip:
 
     def _moved(self):
         dt, state = 1 / float(self.fps), [{} for _ in self.moves]
-        for k, img in enumerate(self._timed()):
+        for k, img in enumerate(self._kept() if self.space else self._timed()):
             for (r, p, o, at), s in zip(self.moves, state):
                 img = r.fn(k * dt - at, dt, img, p, {"k": k, "length": self.n * dt, "beats": self.beats, "state": s})
             if self.camera:
                 v = {q: self.camera[q].pair(k * dt, (k + .5) * dt) if q in self.camera else (rest, rest)
                      for q, (_, _, rest) in CAMERA.items()}
                 img = shoot(img, *(self._pose({q: v[q][j] for q in v}) for j in (0, 1)))
+            img = self.corrected(img)
+            if self.colors:
+                img = colour.recolour(img, self.colors)
             if self.tune:
                 img = tune(img, {q: tr(k * dt) for q, tr in self.tune.items()})
             if self.look:
                 img = looks.apply(img, *self.look, k)
             yield img
+
+    def _kept(self):
+        """A moved camera is slow to work out and cutouts need the cut twice, so the frames wait on disk, unharmed."""
+        if self.store and len(self.store) == self.n:
+            for p in self.store:
+                yield cv2.imread(p, cv2.IMREAD_COLOR)[..., ::-1].copy()
+            return
+        self.store = None
+        folder, store = tempfile.mkdtemp(dir=self.tmp), []
+        for k, img in enumerate(self._deep()):
+            store.append(os.path.join(folder, f"{k}.png"))
+            cv2.imwrite(store[-1], img[..., ::-1], [cv2.IMWRITE_PNG_COMPRESSION, 1])
+            if len(store) == self.n:
+                self.store = store                                          # before the last frame: readers stop there
+            yield img
+
+    def _deep(self):
+        """The shot seen by a camera that can move and refocus, from how far away everything is."""
+        tr, keys = self.space
+        dt, (W, H) = 1 / float(self.fps), self.size
+        z = min(1, 640 / max(W, H))
+        small = (max(16, int(W * z)), max(16, int(H * z)))
+        shrink = lambda f: cv2.resize(f, small, interpolation=cv2.INTER_AREA)                      # noqa: E731
+        flat = bool(self.info.get("still")) and not self.focus
+        every = max(1, int(math.ceil(float(self.fps) / 30 - .01)))
+        near = depth.maps(np.stack([shrink(next(self._timed()))] if flat else [shrink(f) for f in self._timed()]), every)
+        val = lambda q, t: tr[q](t) if q in tr else 0.0                                            # noqa: E731
+        ts = [k * dt for k in range(self.n)]
+        ax, ay, push = (max(abs(val(q, t)) for t in ts) for q in ("x", "y", "push"))
+        u = min(W, H)
+        side = .16 * u * max(depth.PIVOT, 1 - depth.PIVOT)
+        zoom = 1 / (1 - 2 * max(ax * side / W, ay * side / H))                                     # never show past the border
+        reach = .16 * u * math.hypot(ax, ay) + .25 * push * max(W, H)
+
+        def sharp(at):
+            d = near[0 if flat else min(self.n - 1, max(0, int(round(at * float(self.fps)))))]
+            return d
+        focus = Track([[k[0], depth.at_point(sharp(k[0] if k[0] >= 0 else self.n * dt + k[0]), k[1]) if isinstance(k[1], list) else k[1], *k[2:]]
+                       for k in keys], f"clip {self.i + 1} focus", 0, 1, self.n * dt)
+        scene = None
+        for k, img in enumerate(self._timed()):
+            if scene is None or not flat:
+                scene = depth.Scene(img, near[0 if flat else k], reach)
+            t = k * dt
+            out, d = scene.view(val("push", t), val("x", t), val("y", t), zoom)
+            lens = val("aperture", t)
+            yield depth.defocus(out, d, focus(t), lens) if lens > 0 else out
 
     @staticmethod
     def _pose(v):
@@ -229,8 +303,10 @@ class Clip:
             os.remove(path)
 
     def audio(self):
-        a = read_audio(self.info, self.start, self.src_n / float(self.fps)) * self.gain
         n = int(round(self.n / float(self.fps) * SR))
+        if self.info.get("still"):
+            return np.zeros((n, 2), np.float32)
+        a = read_audio(self.info, self.start, self.src_n / float(self.fps)) * self.gain
         if self.map is None:
             return _fit(a, n)
         per = SR / float(self.fps)
@@ -241,6 +317,24 @@ class Clip:
         level = np.convolve(np.clip(rate * 4, 0, 1), np.ones(480) / 480, "same")    # near-stopped tape is silent
         x = np.arange(len(a))
         return (np.stack([np.interp(at * per, x, a[:, c]) for c in (0, 1)], 1) * level[:, None]).astype(np.float32)
+
+
+def source(path, size, tmp):
+    """What a clip is made of. A photo counts as a very long shot."""
+    if not path.lower().endswith(STILLS):
+        return probe(path)
+    if not os.path.isfile(path):
+        raise HardcutError(f"No such file: {path}")
+    img = load_still(path)
+    rgb = (img[..., :3].astype(np.float32) * (img[..., 3:] / 255)).astype(np.uint8)
+    k = 1.6 * max(size[0] / rgb.shape[1], size[1] / rgb.shape[0])                                  # enough for a zoom, no more
+    if k < 1:
+        rgb = cv2.resize(rgb, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+    out = os.path.join(tempfile.mkdtemp(dir=tmp), "photo.png")
+    cv2.imwrite(out, cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+    info = probe(out)
+    info.update(still=True, duration=3600.0, fps=Fraction(24), audio=False, rotated=False)
+    return info
 
 
 def _fit(a, n):
@@ -258,7 +352,8 @@ class Edit:
             if not isinstance(c, dict) or not c.get("src"):
                 raise HardcutError(f"clip {i + 1}: needs a src.")
         self.base, self.tmp, self.scale, self.inside, self.nested = base, tmp, scale, inside, {}
-        info = probe(self.resolve(plan["clips"][0]["src"]))
+        first = self.resolve(plan["clips"][0]["src"])
+        info = source(first, (1920, 1920), tmp) if first.lower().endswith(STILLS) else probe(first)
         if not info["video"]:
             raise HardcutError(f"clip 1: {plan['clips'][0]['src']} has no picture.")
         self.fps = Fraction(str(plan["fps"])).limit_denominator(1001) if plan.get("fps") else standard_fps(info["fps"])
@@ -297,7 +392,7 @@ class Edit:
         leads = [0.0] + [self._window(j)[0] / 2 / float(self.fps) if c and c[0].mode == "overlap" else 0.0
                          for j, c in enumerate(self.cuts)]
         self.clips = [Clip(i, c, self.fps, self.size, self.resolve, tmp, self.grid, leads[i], self.sfx_on,
-                           self.look_of, self.envelope) for i, c in enumerate(raw)]
+                           self.look_of, self.envelope, self.correction) for i, c in enumerate(raw)]
         if plan.get("snap"):
             self._snap(raw, tmp, max(1, int(plan["snap"])))
         self._layout()
@@ -334,11 +429,16 @@ class Edit:
         return self.shrunk
 
     def subject(self, key, frame, clean=None):
-        """Float matte of the person or thing on a frame of the cut."""
+        """Float matte of the person or thing on a frame of the cut. For a depth, of all that is nearer."""
         if key not in self.found:
             spans = [(ly.first, ly.first + ly.n) for ly in self.layers for v in (ly, ly.matte) if v and v.keep == key]
             a, b = min(s[0] for s in spans), max(s[1] for s in spans)
-            self.found[key] = a, vision.mattes(self.small()[a:b], key[0], self.every, key[1])
+            if key[0] == "depth":
+                d = depth.maps(self.small()[a:b], max(1, round(float(self.fps) / 12)))     # movement fills in the frames between
+                cut = depth.at_point(d[0], key[1]) - .05 if isinstance(key[1], tuple) else key[1]
+                self.found[key] = a, (colour._smooth((d - cut) / .06 + .5) * 255).astype(np.uint8)
+            else:
+                self.found[key] = a, vision.mattes(self.small()[a:b], key[0], self.every, key[1])
         first, m = self.found[key]
         m = m[frame - first]
         if clean is None:
@@ -367,6 +467,42 @@ class Edit:
             Edit(plan, os.path.dirname(path), self.tmp, self.scale, (*self.inside, path)).render(out, crf=10)
             self.nested[path] = out
         return self.nested[path]
+
+    def correction(self, d, name, sample, me=None, seen=()):
+        """The functions that auto and match ask for."""
+        out = []
+        px = sample()
+        run = lambda fn, p: fn((p.reshape(1, -1, 3) * 255 + .5).astype(np.uint8)).reshape(-1, 3).astype(np.float32) / 255     # noqa: E731
+        if d.get("auto"):
+            k = 1.0 if d["auto"] is True else d["auto"]
+            if not isinstance(k, (int, float)) or not 0 < k <= 1:
+                raise HardcutError(f"{name}: auto is true, or a strength up to 1.")
+            out.append(colour.auto(px, k))
+            px = run(out[-1], px)
+        if d.get("match"):
+            m = d["match"] if isinstance(d["match"], dict) else {"to": d["match"]}
+            if set(m) - {"to", "strength"} or "to" not in m:
+                raise HardcutError(f"{name}: match takes to (a clip, a picture or a video) and strength.")
+            hit = re.match(r"^\s*clip\s*(\d+)\s*$", str(m["to"]))
+            if hit:
+                j = int(hit[1]) - 1
+                if not 0 <= j < len(self.clips):
+                    raise HardcutError(f"{name}: there is no clip {j + 1} to match.")
+                if j == me or j in seen:
+                    raise HardcutError(f"{name}: these clips match each other in a circle. Leave one of them as it is.")
+                c = self.clips[j]
+                want = c.sample()
+                for fn in self.correction(c.d, f"clip {j + 1}", c.sample, j, (*seen, *(() if me is None else (me,)))) if c.d.get("auto") or c.d.get("match") else []:
+                    want = run(fn, want)
+                if c.colors:
+                    want = run(lambda i: colour.recolour(i, c.colors), want)
+                if c.tune:
+                    want = run(lambda i: tune(i, {q: t(c.n / float(self.fps) / 2) for q, t in c.tune.items() if q != "vignette"}), want)
+            else:
+                ref = source(self.resolve(m["to"]), (640, 640), self.tmp)
+                want = colour.sample(ref, 0, 1 if ref.get("still") else ref["duration"], count=1 if ref.get("still") else 8)
+            out.append(colour.match(px, want, float(m.get("strength", .85))))
+        return out
 
     def look_of(self, x, name):
         r, p, _ = spec(x, "look")

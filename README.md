@@ -48,6 +48,21 @@ Cut people or things out, put anything behind them, grade only them, make outlin
 as it moves, and crop to vertical with the face kept in frame. A small cutout model and the face finder come with it. The sharper ones (about
 180 MB each) are fetched once, when first needed. On two CPU cores a person takes about half a second a frame, then the result is remembered.
 
+## A flat photo, a moving camera
+
+<p align="center"><a href="docs/media/depth.mp4"><img src="docs/media/depth.webp" alt="A black and white photo gains colour and the camera moves through it, a robot changes colour on the beat, rain turns to snow behind a man, and a title stands behind him" width="100%"></a></p>
+
+<p align="center"><a href="docs/media/depth.mp4">Watch it with sound</a>. The first and last shots are single still frames. The whole edit is <a href="examples/depth.json">one JSON file</a>.</p>
+
+```json
+{"src": "photo.jpg", "depth": {"push": [[0, 0], [3, 0.7]], "focus": [[0, [0.6, 0.35]], [2, [0.3, 0.35]]]}},
+{"src": "robot.mp4", "match": "clip 1", "colors": [{"pick": "pink", "to": "#18c8ff"}]},
+{"overlay": "snow", "behind": "person"}
+```
+
+It works out how far away everything is, so a camera can fly in, a lens can pull focus, and a title can stand behind a car. Shots can be matched to each
+other or corrected, one colour can change while skin stays put, and leaks, dust, sparks, flares, rain, snow, bokeh and fog are drawn in code.
+
 ## Layers and keyframes
 
 <p align="center"><a href="docs/media/teaser.mp4"><img src="docs/media/teaser.webp" alt="Teaser: battery at two percent, a robot, a split screen, and a title filled with fire" width="100%"></a></p>
@@ -154,6 +169,8 @@ It is a separate project with its own MIT licence, and none of its code is copie
 - Taste is the agent's, not the tool's. `review` measures faults; it cannot tell you the edit is boring. A good brief helps a lot.
 - Cutouts wobble on fast motion blur, dark on dark, and thin machine parts. Hair is approximate. Look before you ship.
 - If you blur a face to protect someone, check every frame yourself. The finder can miss turned or covered faces.
+- The camera inside a photo has a small room to move in. Push it far and the guessed background shows. It takes about 2 seconds a frame at 1080p.
+- Changing a colour changes everything of that colour, unless you mask it. White, grey and black things cannot be repainted.
 - Upscaling, generated shots and AI voices are not here. It would need a GPU or a paid service.
 - It renders on the CPU. The 21-second 1080p reel, with its editor package, took just under four minutes on two cores.
 - Optical-flow slow motion can smear where things cross in front of each other. Below 0.2x, look before you ship.
@@ -187,3 +204,4 @@ The music is synthesised in code. [Anton](https://github.com/googlefonts/AntonFo
 [Montserrat](https://github.com/JulietaUla/Montserrat) are bundled under the SIL Open Font License.
 Cutouts use [U²-Net](https://github.com/xuebinqin/U-2-Net) and [IS-Net](https://github.com/xuebinqin/DIS) (Apache 2.0, ONNX files from
 [rembg](https://github.com/danielgatis/rembg)). Faces use [YuNet](https://github.com/opencv/opencv_zoo) (MIT).
+Distance uses [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2) Small (Apache 2.0).

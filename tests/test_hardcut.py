@@ -632,3 +632,192 @@ def test_handoff_keeps_text_behind_the_subject(tmp_path):
     i = probe(str(tmp_path / "pkg" / "layers" / "01_bar.mov"))
     a = list(read_layer(i, 0, 11, (W, H), 24))[10][..., 3]
     assert a[20, 300] > 250 and a[60 + 40, 90 + 30] < 5
+
+
+# --- colour, depth and overlays ---
+
+def hex_px(*colours):
+    return np.array([[int(c[i:i + 2], 16) for i in (1, 3, 5)] for c in colours], np.uint8)[None]
+
+
+def test_one_colour_changes_and_the_rest_stays():
+    from hardcut import colour
+    px = hex_px("#d02030", "#2050c0", "#30a040", "#808080", "#c89070", "#000000", "#ffffff")
+    out = colour.recolour(px, colour.check([{"pick": "red", "to": "#2060ff"}], "x"))[0].astype(int)
+    assert out[0][2] > out[0][0] + 60                                                       # red became blue
+    assert np.abs(out[1:] - px[0, 1:].astype(int)).max() <= 3
+    kept = colour.recolour(px, colour.check({"keep": "blue"}, "x"))[0].astype(int)
+    assert np.ptp(kept[0]) <= 3 and np.ptp(kept[2]) <= 3 and np.abs(kept[1] - px[0, 1]).max() <= 3
+    skin = colour.recolour(px, colour.check({"pick": "orange", "range": 40, "saturation": 0, "protect_skin": True}, "x"))[0]
+    assert np.abs(skin[4].astype(int) - px[0, 4]).max() < 25
+
+
+def test_doing_nothing_to_colour_changes_nothing():
+    from hardcut import colour
+    px = np.random.default_rng(0).integers(0, 256, (64, 64, 3), np.uint8)
+    out = colour.recolour(px, colour.check({"pick": ["red", "green", "blue"], "saturation": 1, "hue": 0}, "x"))
+    assert np.abs(out.astype(int) - px).max() <= 2
+
+
+def test_match_brings_a_shot_to_its_neighbour(clips, tmp_path):
+    from hardcut import colour
+    rng = np.random.default_rng(4)
+    a = np.clip(rng.normal(.45, .16, (20000, 1)) + rng.normal(0, .05, (20000, 3)), 0, 1).astype(np.float32)
+    b = np.clip(a * [1.1, .85, .6] * .8 + .02, 0, 1).astype(np.float32)
+    got = colour.match(a, b, 1)((a[None] * 255 + .5).astype(np.uint8))[0] / 255
+    assert np.abs(got.mean(0) - b.mean(0)).max() < .02 and np.abs(got.std(0) - b.std(0)).max() < .03
+    assert np.abs(got - b).mean() < .3 * np.abs(a - b).mean()
+
+
+def test_auto_removes_a_cast_and_leaves_night_dark():
+    from hardcut import colour
+    rng = np.random.default_rng(2)
+    grey = np.clip(rng.normal(.4, .14, (20000, 1)) + rng.normal(0, .02, (20000, 3)), 0, 1)
+    cast = (np.clip(grey * [1.12, 1, .8], 0, 1) * 255).astype(np.uint8)[None]
+    m = colour.auto(cast[0].astype(np.float32) / 255)(cast)[0].mean(0)
+    assert np.ptp(m) < .5 * np.ptp(cast[0].mean(0))
+    night = (np.clip(rng.normal(.07, .04, (20000, 3)), 0, 1) * 255).astype(np.uint8)[None]
+    assert colour.auto(night[0].astype(np.float32) / 255)(night).mean() < 45
+
+
+def test_match_in_a_plan_and_its_mistakes(clips, tmp_path):
+    e = edit({"clips": [{"src": clips["a"], "temperature": .8}, {"src": clips["b"], "match": "clip 1"}]}, tmp_path)
+    plain = edit({"clips": [{"src": clips["b"]}]}, tmp_path)
+    f, p, a = list(e.frames()), next(plain.frames()), next(e.frames())
+    b = f[e.starts[1]]
+    d = lambda x: np.abs(x.reshape(-1, 3).mean(0) - a.reshape(-1, 3).mean(0)).sum()              # noqa: E731
+    assert d(b) < .6 * d(p)
+    for m, words in (("clip 2", "circle"), ("clip 9", "no clip 9"), ({"with": "x"}, "match takes")):
+        with pytest.raises(HardcutError, match=words):
+            list(edit({"clips": [{"src": clips["a"]}, {"src": clips["b"], "match": m}]}, tmp_path).frames())
+
+
+def deep(monkeypatch):
+    """A near square in front of a far wall, without needing the model."""
+    from hardcut import vision
+    img = np.zeros((180, 320, 3), np.uint8)
+    img[:] = np.indices((180, 320)).sum(0)[..., None] // 8 % 2 * 40 + 60
+    img[60:120, 120:200] = (220, 40, 40)
+
+    def near(f):
+        m = np.zeros(f.shape[:2], np.float32)
+        h, w = m.shape
+        m[h // 3:2 * h // 3, int(w * .375):int(w * .625)] = 1
+        return m
+    monkeypatch.setattr(vision, "nearness", near)
+    return img
+
+
+def test_near_things_slide_further_than_far_ones(monkeypatch):
+    from hardcut import depth
+    img = deep(monkeypatch)
+    s = depth.Scene(img, depth.maps(img[None])[0], 40)
+    out, d = s.view(0, 1, 0, 1)
+    red = np.nonzero((out[90, :, 0] > 180) & (out[90, :, 1] < 80))[0]
+    assert red.min() - 120 == pytest.approx(.16 * 180 * (1 - depth.PIVOT), abs=4) and np.ptp(red) == pytest.approx(80, abs=6)
+    gap = out[90, 122:red.min() - 5]
+    assert len(gap) > 4 and np.ptp(gap.astype(int), axis=1).max() < 40                      # the wall behind, not a smear of red
+    still, _ = s.view(0, 0, 0, 1)
+    assert (still == img).all()
+
+
+def test_focus_blurs_what_it_leaves(monkeypatch):
+    from hardcut import depth
+    img = deep(monkeypatch)
+    s = depth.Scene(img, depth.maps(img[None])[0], 0)
+    busy = lambda x: np.abs(np.diff(x[10:50, 10:100].astype(int), axis=1)).mean()              # noqa: E731
+    assert busy(depth.defocus(img, s.d, 1.0, 1)) < .5 * busy(img)
+    far = depth.defocus(img, s.d, 0.0, 1)
+    assert busy(far) > .95 * busy(img) and far[90, 160, 0] > 200
+
+
+def test_photo_as_a_clip_with_depth(monkeypatch, clips, tmp_path):
+    from PIL import Image
+    img = deep(monkeypatch)
+    Image.fromarray(img).save(tmp_path / "p.png")
+    e = edit({"size": [320, 180], "fps": 24, "clips": [{"src": str(tmp_path / "p.png"), "out": 1, "depth": {"x": [[0, -.6], [-.01, .6]]}},
+                                                       {"src": str(tmp_path / "p.png")}]}, tmp_path)
+    assert [c.n for c in e.clips] == [24, 72] and not any(s.any() for s in e.stems())
+    f = list(e.frames())
+    mid = lambda x: np.nonzero((x[90, :, 0] > 180) & (x[90, :, 1] < 80))[0].mean()             # noqa: E731
+    assert mid(f[23]) - mid(f[0]) > 15 and (f[30] == f[60]).all()
+    assert min(x.min() for x in f[:24]) > 0                                                  # no black border slides in
+
+
+def test_a_layer_can_stand_at_a_depth(monkeypatch, tmp_path):
+    from PIL import Image
+    img = deep(monkeypatch)
+    Image.fromarray(img).save(tmp_path / "p.png")
+    for spot in (.5, [.5, .5]):
+        e = edit({"size": [320, 180], "fps": 24, "clips": [{"src": str(tmp_path / "p.png"), "out": .3}],
+                  "layers": [{"shape": "rect", "color": "#00ff00", "behind": {"depth": spot}}]}, tmp_path)
+        f = next(e.picture())
+        assert tuple(f[90, 160]) == tuple(img[90, 160]) and f[20, 20, 1] > 240
+
+
+@pytest.mark.parametrize("kind", ["light-leak", "dust", "sparks", "flare", "rain", "snow", "bokeh", "fog"])
+def test_overlays_only_add_light_and_repeat_exactly(kind, clips, tmp_path):
+    e = layered([{"overlay": kind}], clips, tmp_path)
+    base, out = list(e.frames())[30].astype(int), list(e.picture())[30].astype(int)
+    assert (out - base).min() >= -1 and (out - base).max() > 15
+    again = list(layered([{"overlay": kind}], clips, tmp_path).picture())[30]
+    assert (again == out).all()
+
+
+def test_a_trail_follows_a_moving_layer(clips, tmp_path):
+    ly = {"shape": "rect", "w": .05, "x": [[0, .1], [1, .9, "linear"]], "trail": {"copies": 3, "gap": .125, "color": "#ff0000"}, "end": 1}
+    e = layered([ly], clips, tmp_path).layers[0]
+    for k in range(13):
+        s = e.sprite(k)
+    a = s[2][90, :, 3]
+    assert (np.diff((a > .1).astype(int)) == 1).sum() == 4 and a.max() > .95
+
+
+@pytest.mark.parametrize("plan,words", [
+    ({"clips": [{"colors": [{"pick": "red"}]}]}, "say what to do"),
+    ({"clips": [{"colors": [{"pick": "#808080", "hue": 9}]}]}, "nearly grey"),
+    ({"clips": [{"depth": {"zoom": 1}}]}, "depth takes"),
+    ({"clips": [{"depth": {"focus": [2, 3]}}]}, "focus is"),
+    ({"layers": [{"overlay": "confetti"}]}, "unknown overlay"),
+    ({"layers": [{"text": "a", "behind": {"depth": 4}}]}, "depth is a distance"),
+])
+def test_new_mistakes_get_a_useful_answer(plan, words, clips, tmp_path):
+    c = [{"src": clips["a"], **x} for x in plan.pop("clips", [{}])]
+    with pytest.raises(HardcutError, match=words):
+        edit({"clips": c, **plan}, tmp_path)
+
+
+def test_seed_changes_the_weather(clips, tmp_path):
+    a, b = (list(layered([{"overlay": "snow", "seed": s}], clips, tmp_path).picture())[20] for s in (1, 5))
+    assert (a != b).any()
+
+
+def test_a_moved_camera_is_worked_out_once(monkeypatch, tmp_path):
+    from PIL import Image
+
+    from hardcut import depth
+    Image.fromarray(deep(monkeypatch)).save(tmp_path / "p.png")
+    e = edit({"size": [320, 180], "fps": 24, "clips": [{"src": str(tmp_path / "p.png"), "out": .5, "depth": {"x": .4}}]}, tmp_path)
+    first = list(e.frames())
+    monkeypatch.setattr(depth.Scene, "view", None)
+    assert all((a == b).all() for a, b in zip(first, e.frames()))
+
+
+def test_new_layers_and_photos_reach_the_editor(monkeypatch, clips, tmp_path):
+    from PIL import Image
+    Image.fromarray(deep(monkeypatch)).save(tmp_path / "p.png")
+    plan = {"size": [320, 180], "fps": 24, "clips": [{"src": str(tmp_path / "p.png"), "out": .5, "depth": {"push": .3}},
+                                                     {"src": clips["a"], "out": .5, "colors": {"keep": "red"}}],
+            "layers": [{"overlay": "sparks"}, {"text": "A", "x": [[0, .2], [.5, .8]], "trail": True}]}
+    from hardcut import handoff
+    r = handoff.build(edit(plan, tmp_path), str(tmp_path / "pkg"))
+    tracks = ET.parse(r["timeline"]).getroot().findall(".//video/track")
+    assert sum(1 for t in tracks if t.findall("clipitem")) == 3 and not r.get("not_carried_over")
+    assert not any(c.find("name").text in ("p.png", "a.mp4") for c in tracks[0])             # both had to be rendered
+
+
+@pytest.mark.parametrize("name", ["depth", "launch", "teaser", "reel", "tiktok"])
+def test_example_plans_use_known_keys(name):
+    from hardcut import edit as ed
+    with open(os.path.join(os.path.dirname(__file__), "..", "examples", name + ".json"), encoding="utf-8") as f:
+        assert not {k for c in json.load(f)["clips"] for k in c} - set(ed.CLIP_KEYS)

@@ -1,6 +1,6 @@
 ---
 name: hardcut
-description: Edit video like a professional - watch raw footage and find its best moments, then build the edit - multi-track layers, keyframes, blend modes, masks, cutouts, text behind people, face and object tracking, face blur, auto reframe, split screens, animated and beat-synced text, footage inside text, whip pans, crash zooms, glitch cuts, speed ramps with optical-flow slow motion, camera shake, cinematic looks, beat-synced montages - and review the result for mistakes before delivery. Premiere / Resolve handoff. Use when someone wants a TikTok, reel, trailer, montage, velocity or hype edit, an edit cut to music, a transition, speed ramp, title or colour look, or says "edit this like a pro", even if they name no effect. Runs on a CPU. Pairs with ffmpeg-skill for captions, loudness and exports.
+description: Edit video like a professional - watch raw footage and find its best moments, then build the edit - multi-track layers, keyframes, blend modes, masks, cutouts, text behind people, face and object tracking, face blur, auto reframe, 3D moves from a flat photo, rack focus, shot matching, changing one colour, rain, snow, sparks and light leaks, split screens, animated and beat-synced text, footage inside text, whip pans, crash zooms, glitch cuts, speed ramps with optical-flow slow motion, camera shake, cinematic looks, beat-synced montages - and review the result for mistakes before delivery. Premiere / Resolve handoff. Use when someone wants a TikTok, reel, trailer, montage, velocity or hype edit, an edit cut to music, a transition, speed ramp, title or colour look, or says "edit this like a pro", even if they name no effect. Runs on a CPU. Pairs with ffmpeg-skill for captions, loudness and exports.
 ---
 
 # HARDCUT
@@ -71,6 +71,11 @@ Every command prints JSON. On `"ok": false`, `error` says what to change.
 | Words on screen, split screen, picture in picture, bars, scrims | `layers` |
 | Text behind a person, colour only on them, blurred background | a layer with `behind` or `only` |
 | A label on a face, a sign on a wall, a blurred face | a layer or mask with `follow` |
+| A photo, or a dead flat shot | a clip's `depth`: a camera that moves through it, or pulls focus |
+| Two shots that do not look like the same day | `match` on the second |
+| Grey, yellow or murky footage | `auto`, before any look |
+| Change the car's colour, keep only the red | `colors` |
+| Weather, embers, dust, a warm leak over a cut | an `overlay` layer, half of it `behind` the person |
 | Your own zoom, pan or speed curve | a clip's `camera` and `speed` |
 | Not sure what grade | `print-film` at `strength` 0.7 |
 
@@ -96,6 +101,8 @@ An edit is a JSON file. Paths are relative to it. Times are seconds or `m:ss`.
 }
 ```
 
+- `src` can be a photo. It lasts 3 seconds unless `out` says otherwise, and makes no sound.
+- `auto`, `match`, `colors` and `depth` on a clip fix colour and add a moving camera or a lens. See "Clips can do more too" in `references/layers.md`.
 - `layers` go over the cut: video, images, text, shapes and adjustments with keyframes. Read `references/layers.md` before using them.
 - `cuts[i]` joins clip i and i+1. `null` is a plain cut. Most entries should be `null`.
 - `at` counts from the clip's `in`. For camera moves on a clip that also has a speed move, `at` is in the new, retimed clip.
