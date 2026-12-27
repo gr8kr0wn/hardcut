@@ -1,9 +1,9 @@
 <h1 align="center">HARDCUT</h1>
 <p align="center"><b>Your AI agent, but it can actually edit video.</b><br>It watches the footage, cuts to the music, layers and animates, then reviews its own work.<br>Finished edit, or a Premiere / Resolve timeline, out. No GPU.</p>
 
-<p align="center"><a href="docs/media/teaser.mp4"><img src="docs/media/teaser.webp" alt="Teaser: battery at two percent, a robot, a split screen, and a title filled with fire" width="100%"></a></p>
+<p align="center"><a href="docs/media/launch.mp4"><img src="docs/media/launch.webp" alt="Huge words standing behind a man, then a grey world with only him in colour, then RUN behind a robot" width="100%"></a></p>
 
-<p align="center"><a href="docs/media/teaser.mp4">Watch it with sound</a> (contains flashing images). An agent picked every shot from a contact sheet. The whole edit is <a href="examples/teaser.json">one JSON file</a>.</p>
+<p align="center"><a href="docs/media/launch.mp4">Watch it with sound</a> (contains a bright flash). Text behind people, a tracked face, clones. The whole edit is <a href="examples/launch.json">one JSON file</a>, rendered on two CPU cores.</p>
 
 Agents can already trim, caption and export. What they make still looks like nobody edited it. HARDCUT gives them what an editor has:
 eyes, a timeline, 34 signature moves, and the judgement about when not to use them.
@@ -37,8 +37,6 @@ Needs FFmpeg 5+ and Python 3.10+. No GPU, no API key, no upload.
 
 ## Text behind people, on a laptop with no GPU
 
-<p align="center"><a href="docs/media/launch.mp4"><img src="docs/media/launch.webp" alt="Huge words standing behind a man, then a grey world with only him in colour, then RUN behind a robot" width="100%"></a></p>
-
 ```json
 {"text": "MAN", "font": "anton", "size": 0.98, "behind": "person"},
 {"adjust": {"saturation": 0}, "behind": "person"},
@@ -51,6 +49,10 @@ as it moves, and crop to vertical with the face kept in frame. A small cutout mo
 180 MB each) are fetched once, when first needed. On two CPU cores a person takes about half a second a frame, then the result is remembered.
 
 ## Layers and keyframes
+
+<p align="center"><a href="docs/media/teaser.mp4"><img src="docs/media/teaser.webp" alt="Teaser: battery at two percent, a robot, a split screen, and a title filled with fire" width="100%"></a></p>
+
+<p align="center"><a href="docs/media/teaser.mp4">Watch it with sound</a> (contains flashing images). An agent picked every shot from a contact sheet. The whole edit is <a href="examples/teaser.json">one JSON file</a>.</p>
 
 Video, images, text, shapes and adjustment layers, stacked over the cut. Ten blend modes, masks, 3D tilt, motion blur, per-shot colour, nested
 edits, custom speed curves, footage inside text, text that lands word by word on the beat, and values that follow the bass.
