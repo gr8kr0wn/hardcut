@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageCms, ImageOps
 
-from . import looks
+from . import looks, vision
 from .fx import clamp, vignette
 from .keys import Track
 from .media import HardcutError, probe, read_layer
@@ -21,6 +21,7 @@ TUNE = {"exposure": (-6, 6, 0), "contrast": (0, 4, 1), "saturation": (0, 4, 1), 
 MASK = {"x": (-3, 4, .5), "y": (-3, 4, .5), "w": (0, 6, 1), "h": (0, 6, 1), "radius": (0, 1, 0), "rotate": (-7200, 7200, 0),
         "feather": (0, 1, 0), "progress": (0, 1, 1), "angle": (-360, 360, 0), "opacity": (0, 1, 1)}
 COMMON = {"start", "end", "dur", "blend", "mask", "matte", "shadow", "glow", "look", "graded", "anchor", "motion_blur", "name",
+          "behind", "only", "follow", "outline",
           *MOTION, *TUNE}
 BLENDS = {
     "normal": None,
@@ -91,19 +92,89 @@ def shape_map(kind, w, h, v, unit):
     return (m * m * (3 - 2 * m) if soft > 2 else m).astype(np.float32)
 
 
+def subject(v, name):
+    """'person', true or {"model": "any", "pick": [0.3, 0.5]} -> (model, pick)"""
+    v = {"model": "person" if v is True else v} if not isinstance(v, dict) else dict(v)
+    pick = v.pop("pick", None)
+    model = v.pop("model", "person")
+    if v or model not in vision.MODELS or (pick is not None and not (isinstance(pick, list) and len(pick) == 2)):
+        raise HardcutError(f"{name}: say which cutout to use, {', '.join(vision.MODELS)}, or {{\"model\": \"person\", \"pick\": [x, y]}}.")
+    return model, tuple(pick) if pick else None
+
+
+class Follow:
+    """Something in the picture that a layer or mask holds on to."""
+
+    def __init__(self, v, name, layer):
+        v = {"on": v} if not isinstance(v, dict) else dict(v)
+        self.on, self.name, self.layer = v.pop("on", "face"), name, layer
+        self.face = self.on == "face"
+        if not self.face and not (isinstance(self.on, list) and len(self.on) == 2 and all(isinstance(q, (int, float)) for q in self.on)):
+            raise HardcutError(f"{name}: follow \"face\", or a place in the picture such as [0.7, 0.3].")
+        self.scale, self.rotate = v.pop("scale", True), v.pop("rotate", False)
+        self.steady, self.box = float(v.pop("steady", .08)), float(v.pop("box", .14))
+        self.pick, self.at = v.pop("pick", None), v.pop("at", 0)
+        if v:
+            raise HardcutError(f"{name}: follow has no setting {', '.join(sorted(v))}.")
+        self.memo = None
+
+    def track(self):
+        if self.memo is None:
+            ly = self.layer
+            fr = ly.ed.small()[ly.first:ly.first + ly.n]
+            if self.face:
+                self.memo = vision.follow_face(fr, float(ly.ed.fps), self.pick, self.steady)
+                if self.memo is None:
+                    raise HardcutError(f"{self.name}: no face found while the layer is up. Follow a place instead, such as [0.5, 0.4].")
+            else:
+                at = int(round(ly.ed.when(self.at, self.name) * float(ly.ed.fps))) - (ly.first if isinstance(self.at, str) else 0)
+                if not 0 <= at < ly.n:
+                    raise HardcutError(f"{self.name}: follow's at is outside the layer.")
+                self.memo = vision.follow_point(fr, at, self.on, self.box)
+        return self.memo
+
+    def __call__(self, k):
+        """Frame k, may be fractional: x and y in pixels, one unit in pixels (across, down), size against the start, roll. None if gone."""
+        m = self.track()
+        i = int(k)
+        if self.face and not m["found"][i]:
+            return None
+        j = min(i + 1, len(m["x"]) - 1)
+        if not m["found"][j] or abs(m["x"][j] - m["x"][i]) > .2:                      # it goes, or the shot changes
+            j = i
+        u = k - i
+        v = {q: float(m[q][i] * (1 - u) + m[q][j] * u) for q in ("x", "y", "size", "roll")}
+        W, H = self.layer.ed.size
+        if self.face:
+            first = float(m["size"][np.argmax(m["found"])])
+            return v["x"] * W, v["y"] * H, v["size"] * H, v["size"] * H, v["size"] / first, v["roll"]
+        return v["x"] * W, v["y"] * H, W * v["size"], H * v["size"], v["size"], v["roll"]
+
+
 class Mask:
-    def __init__(self, d, name, kw):
+    def __init__(self, d, name, kw, layer):
         d = {"shape": d} if isinstance(d, str) else dict(d)
+        self.follow = Follow(d.pop("follow"), f"{name} mask", layer) if d.get("follow") else None
         self.kind, self.invert, self.space = d.pop("shape", "rect"), d.pop("invert", False), d.pop("space", "layer")
         if self.kind not in ("rect", "ellipse", "wipe") or self.space not in ("layer", "frame"):
             raise HardcutError(f"{name} mask: shape is rect, ellipse or wipe, and space is layer or frame.")
         if set(d) - set(MASK):
             raise HardcutError(f"{name} mask has no setting {', '.join(sorted(set(d) - set(MASK)))}. Known: {', '.join(MASK)}")
         self.t = tracks(d, MASK, f"{name} mask", **kw)
+        self.rest = {k: r for k, (_, _, r) in MASK.items()}
+        if self.follow:
+            self.space = "frame"
+            self.rest.update(x=0, y=0, w=1.05 if self.follow.face else .2, h=1.35 if self.follow.face else .2)
         self.memo = (None, None)
 
-    def map(self, w, h, t, unit):
-        v = {k: self.t[k](t) if k in self.t else rest for k, (_, _, rest) in MASK.items()}
+    def map(self, w, h, t, unit, k=0):
+        v = {q: self.t[q](t) if q in self.t else rest for q, rest in self.rest.items()}
+        if self.follow:
+            f = self.follow(k)
+            if f is None:
+                return np.zeros((h, w), np.float32) if not self.invert else np.ones((h, w), np.float32)
+            v.update(x=(f[0] + v["x"] * f[2]) / w, y=(f[1] + v["y"] * f[3]) / h, w=v["w"] * f[2] / w, h=v["h"] * f[3] / h,
+                     rotate=v["rotate"] + (f[5] if self.follow.rotate else 0))
         key = (w, h, tuple(round(x, 5) for x in v.values()))
         if self.memo[0] != key:
             m = shape_map(self.kind, w, h, v, unit)
@@ -154,7 +225,7 @@ class Layer:
         if len(kinds) != 1:
             raise HardcutError(f"{self.name}: needs exactly one of src, text, shape or adjust.")
         self.kind = kinds[0]
-        own = {"src": {"src", "in", "speed", "loop", "volume", "size", "focus"}, "text": Text.KEYS,
+        own = {"src": {"src", "in", "speed", "loop", "volume", "size", "focus", "cutout"}, "text": Text.KEYS,
                "shape": {"shape", "color", "w", "h", "radius", "gradient"}, "adjust": {"adjust"}}[self.kind]
         bad = set(d) - COMMON - own
         if bad:
@@ -196,7 +267,19 @@ class Layer:
         self.blend = d.get("blend", "normal")
         if self.blend not in BLENDS:
             raise HardcutError(f"{self.name}: unknown blend {self.blend!r}. Use {', '.join(BLENDS)}.")
-        self.mask = Mask(d["mask"], self.name, kw) if d.get("mask") else None
+        self.mask = Mask(d["mask"], self.name, kw, self) if d.get("mask") else None
+        if d.get("behind") and d.get("only"):
+            raise HardcutError(f"{self.name}: behind keeps it off the subject and only keeps it on the subject. Choose one.")
+        self.keep = subject(d.get("behind") or d["only"], self.name) if d.get("behind") or d.get("only") else None
+        self.follow = Follow(d["follow"], self.name, self) if d.get("follow") else None
+        self.rest = {k: 0 if self.follow and k in "xy" else r for k, (_, _, r) in MOTION.items()}
+        o = d.get("outline")
+        self.outline = None
+        if o:
+            o = {"color": o} if isinstance(o, str) else {} if o is True else dict(o)
+            if set(o) - {"color", "width"}:
+                raise HardcutError(f"{self.name}: outline takes color and width.")
+            self.outline = (max(1.0, float(o.get("width", .008)) * min(W, H)), colour(o.get("color", "#ffffff"), f"{self.name} outline"))
         self.matte = Layer(i, d["matte"], ed, self) if d.get("matte") else None
         self.sharp = d.get("motion_blur", True) is False
         self.glow = Track(d["glow"], f"{self.name} glow", 0, 3, **kw) if d.get("glow") else None
@@ -229,7 +312,7 @@ class Layer:
         return info
 
     def _open_adjust(self, kw):
-        for k in ("matte", "shadow", "glow", "blend", "turn", "tilt", "x", "y", "scale", "rotate"):
+        for k in ("matte", "shadow", "glow", "blend", "turn", "tilt", "x", "y", "scale", "rotate", "follow", "outline"):
             if k in self.d:
                 raise HardcutError(f"{self.name}: an adjust layer covers the frame, so {k} does nothing on it. Use a mask to "
                                    "limit where it works.")
@@ -255,6 +338,7 @@ class Layer:
     def _open_src(self, kw):
         info = self._info()
         W, H = self.ed.size
+        self.cutout, self.cuts = subject(self.d["cutout"], self.name) if self.d.get("cutout") else None, None
         self.img = self.reader = None
         self.at = -1
         if info is None:
@@ -312,6 +396,28 @@ class Layer:
             raise HardcutError(f"{self.name}: needs {need:.2f}s of footage but only {span:.2f}s is left after in. "
                                "Shorten it, or set \"loop\": true.")
 
+    @property
+    def sees(self):
+        """True when this layer has to study the cut first."""
+        return bool(self.keep or self.follow or (self.mask and self.mask.follow) or (self.matte and self.matte.sees))
+
+    def _cut_out(self, img, k):
+        """The layer's own subject, lifted off its background."""
+        if self.cuts is None:
+            model, pick = self.cutout
+            pw, ph = self.px
+            z = min(1, 640 / max(pw, ph))
+            small = (max(16, int(pw * z)), max(16, int(ph * z)))
+            if self.img is not None:
+                fr = cv2.resize(self.img[..., :3], small, interpolation=cv2.INTER_AREA)[None]
+            else:
+                n = min(self.n, self.lap)
+                fr = np.stack([f[..., :3] for f in read_layer(self.info, self.cin, n, small, self.ed.fps, self.rate, self.crop, self.focus)])
+            self.cuts = vision.mattes(fr, model, self.ed.every, pick)
+        rgb = np.ascontiguousarray(img[..., :3])
+        m = vision.refine(self.cuts[0 if self.img is not None else k % self.lap], rgb)
+        return np.dstack([rgb, (img[..., 3] * m + .5).astype(np.uint8)])
+
     # --- one frame ---
 
     def _video(self, k):
@@ -355,7 +461,8 @@ class Layer:
                     img = np.dstack([al * c[0], al * c[1], al * c[2], al])
                 self.memo = (key, img.astype(np.float32))
             return self.memo[1], 1.0, (w, h), 1
-        return (self.img if self.img is not None else self._video(k)), self.unit, self.box, 0
+        img = self.img if self.img is not None else self._video(k)
+        return (self._cut_out(img, k) if self.cutout else img), self.unit, self.box, 0
 
     def _place(self, v, unit, box, pad):
         """3x3 matrix: source pixels to frame pixels."""
@@ -374,14 +481,23 @@ class Layer:
             m = np.array([[rx[0], rx[1], 0], [ry[0], ry[1], 0], [rz[0] / f, rz[1] / f, 1]]) @ m
         return np.array([[1, 0, v["x"] * W - .5], [0, 1, v["y"] * H - .5], [0, 0, 1]]) @ m
 
-    def sprite(self, k):
-        """Layer frame k alone: (x, y, premultiplied float32 RGBA), or None when nothing shows."""
+    def sprite(self, k, clean=None):
+        """Layer frame k alone: (x, y, premultiplied float32 RGBA), or None when nothing shows. clean: the cut without layers."""
         W, H = self.ed.size
         dt = 1 / float(self.ed.fps)
         t = k * dt
         a, b = {}, {}
-        for q, (_, _, rest) in MOTION.items():
+        for q, rest in self.rest.items():
             a[q], b[q] = self.t[q].pair(t, t + dt * .5) if q in self.t else (rest, rest)
+        if self.follow:
+            for v, at in ((a, k), (b, min(k + .5, self.n - 1))):
+                f = self.follow(at)
+                if f is None:
+                    return None
+                r = math.radians(f[5]) if self.follow.rotate else 0
+                dx, dy = v["x"] * f[2], v["y"] * f[3]
+                v.update(x=(f[0] + dx * math.cos(r) - dy * math.sin(r)) / W, y=(f[1] + dx * math.sin(r) + dy * math.cos(r)) / H,
+                         rotate=v["rotate"] + math.degrees(r), scale=v["scale"] * (f[4] if self.follow.scale else 1))
         if self.sharp:
             b = a
         img, unit, box, pad = self._source(k, t)
@@ -399,7 +515,7 @@ class Layer:
                 rgb = looks.apply(rgb, *self.look, k)
             img = np.dstack([rgb, img[..., 3]])
         h, w = img.shape[:2]
-        solid = img.dtype == np.uint8 and (self.info["alpha"] is False if self.kind == "src" and self.img is None else img[..., 3].min() == 255)
+        solid = img.dtype == np.uint8 and (self.info["alpha"] is False and not self.cutout if self.kind == "src" and self.img is None else img[..., 3].min() == 255)
         if img.dtype == np.uint8:
             img = img.astype(np.float32) * (1 / 255)
             if not solid:
@@ -421,7 +537,7 @@ class Layer:
         travel = float(np.hypot(*(p1 - p0)).max())
         soft = a["blur"] * min(W, H)
         glow = self.glow(t) if self.glow else 0
-        extra = 3 * soft + (3 * .02 * min(W, H) if glow else 0)
+        extra = 3 * soft + (3 * .02 * min(W, H) if glow else 0) + (self.outline[0] + 1 if self.outline else 0)
         if self.shadow:
             extra = max(extra, 3 * self.shadow[2] + max(abs(self.shadow[0]), abs(self.shadow[1])))
         lo = np.minimum(p0.min(1), p1.min(1)) - extra - 1
@@ -463,6 +579,11 @@ class Layer:
             out /= n
         if soft > .3:
             out = cv2.GaussianBlur(out, (0, 0), soft)
+        if self.outline:
+            ow, c = self.outline
+            d = cv2.distanceTransform((out[..., 3] < .5).astype(np.uint8), cv2.DIST_L2, 5)
+            ring = np.clip(ow + .5 - d, 0, 1) * c[3]
+            out = out + (1 - out[..., 3:]) * np.dstack([ring * c[0], ring * c[1], ring * c[2], ring])
         if glow:
             g = cv2.GaussianBlur(out, (0, 0), .02 * min(W, H)) * glow
             g = np.clip(g, 0, 1)
@@ -478,22 +599,29 @@ class Layer:
         if not h or not w:
             return None
         if self.mask and self.mask.space == "frame":
-            out = out * self.mask.map(W, H, t, min(W, H))[y0:y0 + h, x0:x0 + w, None]
+            out = out * self.mask.map(W, H, t, min(W, H), k)[y0:y0 + h, x0:x0 + w, None]
         if self.matte:
-            s = self.matte.sprite(k)
+            s = self.matte.sprite(k, clean)
             m = np.zeros((H, W), np.float32)
             if s:
                 m[s[1]:s[1] + s[2].shape[0], s[0]:s[0] + s[2].shape[1]] = s[2][..., 3]
             out = out * m[y0:y0 + h, x0:x0 + w, None]
+        if self.keep and (clean is not None or self.ed.studied):
+            out = out * self._stage(k + self.first, clean)[y0:y0 + h, x0:x0 + w, None]
         return x0, y0, (out * op if op < 1 else out)
 
-    def draw(self, base, frame):
+    def _stage(self, frame, clean):
+        """Where this layer may show: off the subject, or only on it."""
+        m = self.ed.subject(self.keep, frame, clean)
+        return 1 - m if self.d.get("behind") else m
+
+    def draw(self, base, frame, clean=None):
         """Put this layer on timeline frame `frame`. Returns the frame."""
         k = frame - self.first
         if not 0 <= k < self.n:
             return base
         if self.kind != "adjust":
-            s = self.sprite(k)
+            s = self.sprite(k, clean)
             if s is None:
                 return base
             base = base if base.flags.writeable else base.copy()
@@ -511,8 +639,11 @@ class Layer:
         elif soft > .3:
             out = cv2.GaussianBlur(out, (0, 0), soft)
         op = clamp(self.t["opacity"](t)) if "opacity" in self.t else 1
-        if self.mask:
-            m = self.mask.map(W, H, t, min(W, H)) * op
+        if self.mask or self.keep:
+            m = self.mask.map(W, H, t, min(W, H), k) * op if self.mask else np.full((H, W), op, np.float32)
+            if self.keep:
+                m = m * self._stage(frame, clean)
+            m = m.astype(np.float32)
             return cv2.blendLinear(base, out, 1 - m + 1e-6, m + 1e-6)
         return out if op >= 1 else cv2.addWeighted(base, 1 - op, out, op, 0)
 

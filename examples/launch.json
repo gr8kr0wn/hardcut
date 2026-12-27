@@ -1,0 +1,273 @@
+{
+ "size": [1920, 1080],
+ "fps": 24,
+ "snap": 4,
+ "volume": 0,
+ "music": {
+  "src": "beat.wav",
+  "volume": 0.9,
+  "in": 0
+ },
+ "look": {
+  "id": "print-film",
+  "strength": 0.5
+ },
+ "clips": [
+  {
+   "src": "footage/charge.mp4",
+   "in": 118.52,
+   "out": 121.15,
+   "exposure": 0.55,
+   "camera": {
+    "zoom": [
+     [0, 1],
+     [-0.01, 1.1, "linear"]
+    ],
+    "x": 0.6,
+    "y": 0.4
+   }
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 49.0,
+   "out": 51.3,
+   "exposure": 0.5
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 104.62,
+   "out": 105.39,
+   "speed": 0.38,
+   "exposure": 0.45
+  },
+  {
+   "src": "footage/charge.mp4",
+   "in": 81.4,
+   "out": 83.3,
+   "speed": 0.8
+  },
+  {
+   "src": "footage/charge.mp4",
+   "speed": 0.75,
+   "in": 18.35,
+   "out": 21.4,
+   "exposure": 0.45
+  }
+ ],
+ "cuts": ["whip-pan", null, "flash-frame", null],
+ "layers": [
+  {
+   "name": "one",
+   "text": "ONE",
+   "font": "anton",
+   "size": 0.98,
+   "width": 0.94,
+   "y": 0.44,
+   "color": "#ff4a1c",
+   "behind": "person",
+   "start": "beat 1",
+   "end": "beat 2",
+   "scale": [
+    [0, 1.12],
+    [0.18, 1, "snappy"],
+    [0.5, 1.03, "linear"]
+   ]
+  },
+  {
+   "name": "man",
+   "text": "MAN",
+   "font": "anton",
+   "size": 0.98,
+   "width": 0.94,
+   "y": 0.44,
+   "color": "#ff4a1c",
+   "behind": "person",
+   "start": "beat 2",
+   "end": "beat 3",
+   "scale": [
+    [0, 1.12],
+    [0.18, 1, "snappy"],
+    [0.5, 1.03, "linear"]
+   ]
+  },
+  {
+   "name": "left",
+   "text": "LEFT",
+   "font": "anton",
+   "size": 0.98,
+   "width": 0.94,
+   "y": 0.44,
+   "color": "#ff4a1c",
+   "behind": "person",
+   "start": "beat 3",
+   "end": "clip 1 end - 0.3",
+   "scale": [
+    [0, 1.12],
+    [0.18, 1, "snappy"],
+    [0.5, 1.03, "linear"]
+   ]
+  },
+  {
+   "name": "grey world",
+   "adjust": {
+    "saturation": 0,
+    "exposure": -0.9,
+    "contrast": 1.15
+   },
+   "behind": "person",
+   "start": "clip 2 + 0.25",
+   "end": "clip 2 end",
+   "opacity": [
+    [0, 0],
+    [0.15, 1]
+   ]
+  },
+  {
+   "name": "tag",
+   "text": "TARGET *LOCKED*",
+   "size": 0.045,
+   "accent": "#ff4a1c",
+   "tracking": 0.08,
+   "follow": {
+    "on": "face",
+    "scale": false
+   },
+   "x": 0.62,
+   "y": -0.5,
+   "align": "left",
+   "box": {
+    "color": "#000000c8",
+    "radius": 0.15
+   },
+   "start": "clip 2 + 0.35",
+   "end": "clip 2 end - 0.1",
+   "animate": {
+    "in": "type",
+    "by": "letter",
+    "stagger": 0.025
+   }
+  },
+  {
+   "name": "run",
+   "text": "RUN",
+   "font": "anton",
+   "size": 0.95,
+   "y": 0.47,
+   "behind": "any",
+   "start": "clip 3 + 0.1",
+   "end": "clip 3 end",
+   "animate": {
+    "in": "slam",
+    "by": "letter",
+    "stagger": 0.07,
+    "dur": 0.3
+   }
+  },
+  {
+   "name": "clone 1",
+   "src": "footage/charge.mp4",
+   "in": 81.28,
+   "cutout": "person",
+   "x": 0.38,
+   "behind": "person",
+   "opacity": [
+    [0, 0],
+    [0.25, 0.75]
+   ],
+   "tint": -0.8,
+   "exposure": 0.3,
+   "saturation": 1.6,
+   "start": "clip 4",
+   "end": "clip 4 end"
+  },
+  {
+   "name": "clone 2",
+   "src": "footage/charge.mp4",
+   "in": 81.13,
+   "cutout": "person",
+   "x": 0.26,
+   "behind": "person",
+   "opacity": [
+    [0, 0],
+    [0.25, 0.6]
+   ],
+   "tint": 0.8,
+   "exposure": 0.3,
+   "saturation": 1.6,
+   "start": "clip 4",
+   "end": "clip 4 end"
+  },
+  {
+   "name": "clone 3",
+   "src": "footage/charge.mp4",
+   "in": 80.98,
+   "cutout": "person",
+   "x": 0.14,
+   "behind": "person",
+   "opacity": [
+    [0, 0],
+    [0.25, 0.45]
+   ],
+   "tint": -0.8,
+   "exposure": 0.3,
+   "saturation": 1.6,
+   "start": "clip 4",
+   "end": "clip 4 end"
+  },
+  {
+   "name": "hard",
+   "text": "HARD",
+   "font": "anton",
+   "size": 0.43,
+   "y": 0.3,
+   "x": 0.505,
+   "anchor": [1, 0.5],
+   "behind": "person",
+   "start": "clip 5 + 0.1",
+   "animate": {
+    "in": "rise",
+    "by": "letter",
+    "stagger": 0.05,
+    "dur": 0.5
+   },
+   "scale": [
+    [0, 1],
+    [4, 1.04, "linear"]
+   ]
+  },
+  {
+   "name": "cut",
+   "text": "CUT",
+   "font": "anton",
+   "size": 0.43,
+   "y": 0.3,
+   "x": 0.56,
+   "anchor": [0, 0.5],
+   "behind": "person",
+   "start": "clip 5 + 0.3",
+   "animate": {
+    "in": "rise",
+    "by": "letter",
+    "stagger": 0.05,
+    "dur": 0.5
+   },
+   "scale": [
+    [0, 1],
+    [4, 1.04, "linear"]
+   ]
+  },
+  {
+   "name": "line",
+   "text": "text behind people. faces tracked. *no GPU.*",
+   "size": 0.052,
+   "y": 0.88,
+   "accent": "#ff4a1c",
+   "start": "clip 5 + 1",
+   "animate": {
+    "in": "blur",
+    "by": "word"
+   },
+   "shadow": true
+  }
+ ]
+}

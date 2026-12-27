@@ -37,6 +37,32 @@
 - **`graded: true`** puts it under the plan's `look`. Otherwise layers sit on top of the grade, so white text stays white. For B-roll that must
   match, give the layer the same `look`.
 
+## Cutouts: in front, behind, or lifted out
+
+- `"behind": "person"` on any layer: people in the shot stand in front of it. Text behind someone is `{"text": "RUN", "size": 0.9, "behind": "person"}`.
+  On an `adjust` layer it changes only the background: grey world, blurred room, dark street.
+- `"only": "person"` is the reverse: the layer shows on them alone.
+- `"cutout": "person"` on a `src` layer lifts its own subject off its background, for stickers, clones and new places. Add `"outline": "#ffffff"`.
+- Models: `person` (people, clean edges, the default), `any` (animals, products, robots; three times slower), `light` (fast, rougher, built in).
+  The first two are fetched once, about 180 MB each. If the person is on mobile data, ask first or use `light`.
+- Several people: `{"model": "person", "pick": [0.3, 0.5]}` keeps the one standing nearest to that place.
+- On two CPU cores `person` needs roughly 0.5s a frame and `any` 1.5s. Keep these layers to the seconds that need them. Answers are
+  remembered, so later renders of the same shot are fast; a preview and a full render are different sizes, so each pays once.
+- Look at every cutout. Expect trouble with motion blur, dark clothes on dark walls, wispy hair, and a subject that is not the obvious one.
+
+Make it read: put the word where the subject covers part of one or two letters, never most of the word. Big, two to five letters, a colour that
+is not in the shot, and the head overlapping it. Split a word around the person if a letter would vanish.
+
+## Following
+
+- `"follow": "face"`: the layer rides on the face. `x`, `y` are then offsets from its middle, in face heights: `"y": -1` is just above the head.
+- `"follow": [0.7, 0.3]`: it sticks to whatever is at that place, by its texture: a wall, a sign, a car, a shirt. `x`, `y` are offsets in shares
+  of the frame. Choose somewhere with detail; blank walls cannot be followed. `{"on": [0.7, 0.3], "at": 0.8}` says when it is there.
+- Settings, as `{"on": "face", ...}`: `scale` (grow with it, on), `rotate` (tilt with it, off), `steady` (smoothing in seconds, 0.08),
+  `pick` ([x, y], which face), `box` (size of the patch to follow, 0.14).
+- A mask can follow too. Blur a face: `{"adjust": {"blur": 0.05}, "mask": {"shape": "ellipse", "follow": "face", "feather": 0.02}}`.
+  If the blur protects someone, check every frame: a turned or covered face can be missed.
+
 ## Keyframes
 
 Any number above can be a list: `[[second, value], [second, value, ease], ...]`. Seconds count from the start of the layer; negative ones count

@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from . import vision
 from .media import HardcutError, probe, read_frames, standard_fps
 from .text import BUILT_IN, HERE
 
@@ -108,6 +109,10 @@ def watch(paths, folder, start=0.0, end=None):
         fps = float(min(standard_fps(info["fps"]), 30))
         rows, thumbs = study(info, start, max(1, int((stop - start) * fps)), fps)
         cuts, shots, cells = boundaries(rows, fps), [], []
+        size = (640, max(16, int(round(640 * info["height"] / info["width"] / 2)) * 2))
+        find, faces = vision.Faces(*size), []
+        for k, img in enumerate(read_frames(info, start, max(1, int((stop - start) * 4)), size, 4)):
+            faces.append((start + k / 4, [(round(c[0] / size[0], 2), round(c[2] / size[1], 2)) for c in find(img) if c[2] > .06 * size[1]]))
         for a, b in zip(cuts, cuts[1:]):
             part = rows[a:b]
             act = np.array([r["act"] + .4 * r["move"] for r in part])
@@ -128,6 +133,11 @@ def watch(paths, folder, start=0.0, end=None):
                  "peak": round(start + (a + peak) / fps, 2), "energy": round(float(np.mean(act)), 2), "peak_energy": round(float(smooth.max()), 2),
                  "camera": way(dx, dy), "focus": xs[1] if max(xs) - min(xs) < .12 else
                  [[round((b - a) / fps * q, 2), x] for q, x in zip((.1, .5, .9), xs)], "light": round(light, 2)}
+            here = [f for t, f in faces if s["in"] <= t < s["out"] and f]
+            if here:                                              # a face beats a guess from movement
+                s["faces"] = max(len(f) for f in here)
+                s["face_height"] = max(f[0][1] for f in here)
+                s["focus"] = round(float(np.median([f[0][0] for f in here])), 2)
             if notes:
                 s["notes"] = notes
             shots.append(s)
@@ -142,8 +152,8 @@ def watch(paths, folder, start=0.0, end=None):
         files.append({"src": os.path.abspath(p), "size": [info["width"], info["height"]], "fps": round(float(info["fps"]), 3),
                       "seconds": round(info["duration"], 2), "sound": info["audio"], "shots": shots})
     return {"files": files, "sheets": sheets,
-            "reading": "energy is how much moves. peak is the busiest moment, not always the best one, and focus is only a guess "
-                       "from movement and detail. Look at the sheets before you trust either."}
+            "reading": "energy is how much moves. peak is the busiest moment, not always the best one, and focus is where the biggest "
+                       "face is, or without one a guess from movement.  Look at the sheets before you trust either."}
 
 
 def outline(e):
@@ -197,6 +207,8 @@ def advice(e):
         have = b - a + (a if ly.text.words > 1 else 0) * .5
         if have < need * .8:
             say("warn", t0, f"{ly.name}: {ly.text.words} words readable for {have:.1f}s, needs about {need:.1f}s", "Hold it longer or cut words.")
+        if ly.follow and not e.studied:
+            continue                                             # where it lands is known only after a render
         k = int(np.clip((a + min(b, ly.length)) / 2 * f, 0, ly.n - 1))
         s = ly.sprite(k)
         if s is None or s[2][..., 3].max() < .1:
@@ -207,6 +219,11 @@ def advice(e):
         if not len(xs):
             continue
         l, r, u, d = (x + xs.min()) / W, (x + xs.max() + 1) / W, (y + ys.min()) / H, (y + ys.max() + 1) / H
+        if not ly.follow and not ({"rotate", "turn", "tilt"} & set(ly.t)):           # letters wholly outside leave no pixels to find
+            v = {q: ly.t[q](k / f) if q in ly.t else rest for q, rest in ly.rest.items()}
+            tw, th = ly.text.w * v["scale"] / W, ly.text.h * v["scale"] / H
+            left, top = v["x"] - ly.anchor[0] * tw, v["y"] - ly.anchor[1] * th
+            l, r, u, d = min(l, left), max(r, left + tw), min(u, top), max(d, top + th)
         if l <= .002 or r >= .998 or u <= .002 or d >= .998:
             say("warn", t0 + k / f, f"{ly.name}: runs off the frame", "Make it smaller or move it in.")
         elif tall and (d > .8 or u < .08 or (r > .87 and d > .5)):
@@ -313,6 +330,28 @@ def review(e, video, folder):
         out.append({"level": "warn", "at": round(k / f, 2), "what": f"about {worst // 2} flashes in one second", "fix": "Warn viewers about flashing "
                     "images, or calm this part down."})
     contrast(e, video, out)
+    for ly in e.layers:
+        if ly.kind == "text" and ly.d.get("behind"):
+            a, b = ly.text.settled
+            shown = []
+            for k in np.linspace(a, min(b, ly.length), 5) * f:
+                k = int(np.clip(k, 0, ly.n - 1))
+                s = ly.sprite(k)
+                keep, ly.keep = ly.keep, None
+                whole = ly.sprite(k)
+                ly.keep = keep
+                if whole is not None:
+                    shown.append((0 if s is None else s[2][..., 3].sum()) / max(1, whole[2][..., 3].sum()))
+            if shown and np.mean(shown) < .45:
+                out.append({"level": "warn", "at": round(ly.first / f, 2), "what": f"{ly.name}: the subject hides {1 - np.mean(shown):.0%} of it",
+                            "fix": "Make it bigger or move it up, so the word still reads."})
+            elif shown and np.mean(shown) > .985:
+                out.append({"level": "note", "at": round(ly.first / f, 2), "what": f"{ly.name}: nothing passes in front of it",
+                            "fix": "Move it so the subject overlaps it, or check the cutout found the subject."})
+        for q, name in ((ly.follow, ly.name), (ly.mask and ly.mask.follow, f"{ly.name} mask")):
+            if q and q.track()["seen"] < .6:
+                out.append({"level": "warn", "at": round(ly.first / f, 2), "what": f"{name}: what it follows is visible {q.track()['seen']:.0%} of the time",
+                            "fix": "Look at those frames. Shorten the layer, follow another place, or start from a clearer moment with at."})
     # the sheet: each shot, each cut in three frames, each layer arriving and settled
     want = {}
     for i, c in enumerate(e.clips):

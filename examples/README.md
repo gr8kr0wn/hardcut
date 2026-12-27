@@ -1,3 +1,5 @@
+`launch.json` puts words behind people and a robot, greys out the world around a man, tracks his face and clones him.
+
 `teaser.json` shows layers, keyframes, beat-synced words, a split screen and footage inside text.
 
 `reel.json` is the plan behind the showreel. The films are not included: get Charge and Sprite Fright from

@@ -8,6 +8,6 @@ try:
     from hardcut.cli import main
 except ModuleNotFoundError as e:
     if e.name in ("numpy", "cv2", "PIL"):
-        sys.exit("HARDCUT needs three packages: python3 -m pip install numpy opencv-python-headless pillow")
+        sys.exit("HARDCUT needs three packages: python3 -m pip install numpy opencv-python-headless pillow onnxruntime")
     raise
 sys.exit(main())

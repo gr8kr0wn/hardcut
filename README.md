@@ -18,7 +18,7 @@ Agent:  Previewed it. Hero ramp at 0:06 on the landing, whip pans at 0:03 and 0:
 
 ```bash
 npx skills add gr8kr0wn/hardcut                    # Claude Code, Codex, Cursor and others
-pip install numpy opencv-python-headless pillow
+pip install numpy opencv-python-headless pillow onnxruntime
 ```
 
 As a Claude Code plugin: `/plugin marketplace add gr8kr0wn/hardcut`, then `/plugin install hardcut@hardcut`.
@@ -34,6 +34,21 @@ Needs FFmpeg 5+ and Python 3.10+. No GPU, no API key, no upload.
 3. **It writes a plan:** clips, cuts, moves, and layers with keyframes. Times can say `"beat 8"` or `"clip 3 end - 0.2"`.
 4. **`hardcut edit plan.json --preview --review rv`** renders fast, then looks for faults: a stray shot flashing beside a cut, text nobody
    has time to read, text under TikTok's buttons, poor contrast, black or frozen frames, too many flashes. It fixes the plan and goes again.
+
+## Text behind people, on a laptop with no GPU
+
+<p align="center"><a href="docs/media/launch.mp4"><img src="docs/media/launch.webp" alt="Huge words standing behind a man, then a grey world with only him in colour, then RUN behind a robot" width="100%"></a></p>
+
+```json
+{"text": "MAN", "font": "anton", "size": 0.98, "behind": "person"},
+{"adjust": {"saturation": 0}, "behind": "person"},
+{"text": "TARGET *LOCKED*", "follow": "face", "x": 0.6, "y": -0.5},
+{"adjust": {"blur": 0.05}, "mask": {"shape": "ellipse", "follow": "face"}}
+```
+
+Cut people or things out, put anything behind them, grade only them, make outlined stickers and clones, pin text to a face or a wall, blur a face
+as it moves, and crop to vertical with the face kept in frame. A small cutout model and the face finder come with it. The sharper ones (about
+180 MB each) are fetched once, when first needed. On two CPU cores a person takes about half a second a frame, then the result is remembered.
 
 ## Layers and keyframes
 
@@ -135,7 +150,8 @@ It is a separate project with its own MIT licence, and none of its code is copie
 ## Honest limits
 
 - Taste is the agent's, not the tool's. `review` measures faults; it cannot tell you the edit is boring. A good brief helps a lot.
-- It cannot cut a person out of their background or track a face yet. `watch` guesses where the subject is from movement and detail.
+- Cutouts wobble on fast motion blur, dark on dark, and thin machine parts. Hair is approximate. Look before you ship.
+- If you blur a face to protect someone, check every frame yourself. The finder can miss turned or covered faces.
 - Upscaling, generated shots and AI voices are not here. It would need a GPU or a paid service.
 - It renders on the CPU. The 21-second 1080p reel, with its editor package, took just under four minutes on two cores.
 - Optical-flow slow motion can smear where things cross in front of each other. Below 0.2x, look before you ship.
@@ -167,3 +183,5 @@ MIT licensed. Demo footage, cropped and edited: [Charge](https://studio.blender.
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The Blender Foundation is not involved with this project.
 The music is synthesised in code. [Anton](https://github.com/googlefonts/AntonFont) and
 [Montserrat](https://github.com/JulietaUla/Montserrat) are bundled under the SIL Open Font License.
+Cutouts use [U²-Net](https://github.com/xuebinqin/U-2-Net) and [IS-Net](https://github.com/xuebinqin/DIS) (Apache 2.0, ONNX files from
+[rembg](https://github.com/danielgatis/rembg)). Faces use [YuNet](https://github.com/opencv/opencv_zoo) (MIT).

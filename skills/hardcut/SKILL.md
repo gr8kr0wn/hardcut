@@ -1,6 +1,6 @@
 ---
 name: hardcut
-description: Edit video like a professional - watch raw footage and find its best moments, then build the edit - multi-track layers, keyframes, blend modes, masks, split screens, animated and beat-synced text, footage inside text, whip pans, crash zooms, glitch cuts, speed ramps with optical-flow slow motion, camera shake, cinematic looks, beat-synced montages - and review the result for mistakes before delivery. Premiere Pro / DaVinci Resolve handoff. Use when someone wants a TikTok, reel, trailer, montage, velocity or hype edit, an edit cut to music, a transition, speed ramp, title, text animation or colour look, or says "edit this like a pro" or "make this hit harder", even if they name no effect. Runs on a CPU. Pairs with ffmpeg-skill for silence removal, captions, loudness and platform exports.
+description: Edit video like a professional - watch raw footage and find its best moments, then build the edit - multi-track layers, keyframes, blend modes, masks, cutouts, text behind people, face and object tracking, face blur, auto reframe, split screens, animated and beat-synced text, footage inside text, whip pans, crash zooms, glitch cuts, speed ramps with optical-flow slow motion, camera shake, cinematic looks, beat-synced montages - and review the result for mistakes before delivery. Premiere / Resolve handoff. Use when someone wants a TikTok, reel, trailer, montage, velocity or hype edit, an edit cut to music, a transition, speed ramp, title or colour look, or says "edit this like a pro", even if they name no effect. Runs on a CPU. Pairs with ffmpeg-skill for captions, loudness and exports.
 ---
 
 # HARDCUT
@@ -13,7 +13,7 @@ hits or risers, however well they would fit. Use `sfx` only when they ask for so
 to the track. When you cut to a song, set `"volume": 0` so the footage's own sound stays out too, unless they want it.
 
 Run everything through `python3 <skill-dir>/run.py`. Below that is written `hardcut`.
-First use: `hardcut doctor`. It needs FFmpeg 5+, Python 3.10+, and `pip install numpy opencv-python-headless pillow`.
+First use: `hardcut doctor`. It needs FFmpeg 5+, Python 3.10+, and `pip install numpy opencv-python-headless pillow onnxruntime`.
 
 ## Work like an editor
 
@@ -69,6 +69,8 @@ Every command prints JSON. On `"ok": false`, `error` says what to change.
 | Talking head drags, jump cut shows | `punch-in` |
 | Dead tripod or AI shot | `handheld`, `slow-push` |
 | Words on screen, split screen, picture in picture, bars, scrims | `layers` |
+| Text behind a person, colour only on them, blurred background | a layer with `behind` or `only` |
+| A label on a face, a sign on a wall, a blurred face | a layer or mask with `follow` |
 | Your own zoom, pan or speed curve | a clip's `camera` and `speed` |
 | Not sure what grade | `print-film` at `strength` 0.7 |
 
@@ -103,7 +105,8 @@ An edit is a JSON file. Paths are relative to it. Times are seconds or `m:ss`.
 - `volume` sets the clips' own sound, `gain` one clip. `sfx` is off. On request only: `"sfx": 0.5` in the plan gives every
   move its effect at that level, and `"sfx": true` or a sound name on one move gives it to that move alone.
 - Clips of another shape are filled and cropped to `size`. `focus` says what the crop keeps: `0.3` (0 left, 1 right), or
-  `[[0, 0.3], [1.5, 0.6]]` to follow a subject across the clip. For vertical, set it on every clip after looking at frames.
+  `[[0, 0.3], [1.5, 0.6]]` to follow a subject across the clip, or `"auto"`, which keeps the face, or else the subject, in the crop. For
+  vertical, set it on every clip and look at the result.
 - 60 fps from a 24 or 30 fps source is smooth only on clips with a speed move. For a gentle one use
   `{"id": "velocity", "fast": 1, "slow": 0.7, "beat": 4}`.
 

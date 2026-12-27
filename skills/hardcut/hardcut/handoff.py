@@ -87,9 +87,12 @@ def build(edit, folder, name="HARDCUT"):
         os.makedirs(os.path.join(folder, "layers"), exist_ok=True)
         path = os.path.join(folder, "layers", f"{len(over) + 1:02d}_{ly.d.get('name', ly.kind)}.mov".replace("/", "-").replace(" ", "-"))
         w = Writer(path, edit.size, fps, "prores4444")
+        source = edit.frames() if ly.keep else None
+        for _ in range(ly.first if source else 0):
+            next(source)
         for k in range(ly.n):
             full = np.zeros((edit.size[1], edit.size[0], 4), np.uint8)
-            s = ly.sprite(k)
+            s = ly.sprite(k, next(source) if source else None)
             if s:
                 x, y, p = s
                 a = p[..., 3:]

@@ -7,10 +7,11 @@ import shutil
 import tempfile
 from fractions import Fraction
 
+import cv2
 import numpy as np
 
 from . import beats as beatlib
-from . import camera, cuts, looks, sfx, speed  # noqa: F401  (importing registers the recipes)
+from . import camera, cuts, looks, sfx, speed, vision  # noqa: F401  (importing registers the recipes)
 from .fx import Pose, Retimer, clamp, shoot
 from .media import SR, HardcutError, Writer, mux, probe, read_audio, read_frames, standard_fps, write_wav
 from .keys import Track
@@ -126,14 +127,34 @@ class Clip:
         """0.3, or [[0, 0.3], [1.5, 0.6]] to follow a subject. Seconds count from the clip's in point."""
         if f is None:
             return None
+        if f in ("face", "auto"):
+            return self._reframe()
         try:
             f = [[0.0, float(f)]] if isinstance(f, (int, float)) else [[float(t), float(x)] for t, x in f]
         except (TypeError, ValueError):
             f = []
         if not f or not all(0 <= x <= 1 for _, x in f):
-            raise HardcutError(f"clip {self.i + 1}: focus is a number from 0 (left) to 1 (right), "
+            raise HardcutError(f"clip {self.i + 1}: focus is \"auto\", a number from 0 (left) to 1 (right), "
                                "or a list of [second, number] pairs.")
         return f
+
+    def _reframe(self):
+        """Keep the face, or whoever the shot is about, inside the crop."""
+        i, (w, h) = self.info, self.size
+        if i["width"] / i["height"] <= w / h * 1.01:
+            return None                                     # nothing is cropped at the sides
+        z = 640 / max(i["width"], i["height"])
+        size = (max(16, int(i["width"] * z) // 2 * 2), max(16, int(i["height"] * z) // 2 * 2))
+        dur = self.src_n / float(self.fps)
+        n = max(2, int(dur * 8))
+        fr = np.stack([f.copy() for f in read_frames(i, self.start, n, size, Fraction(n) / Fraction(dur).limit_denominator(1000))])
+        parts, step = vision.split(fr), dur / n
+        out = []
+        for a, b in parts:                                  # the source may cut inside the clip
+            got = vision.reframe(fr[a:b], 1 / step, [(a + k) * step for k in range(b - a)]) or [[a * step, .5]]
+            out += ([[got[0][0] - 1e-3, out[-1][1]]] if out else []) + got
+        half = w / h * i["height"] / i["width"] / 2
+        return [[t, clamp(x, half, 1 - half)] for t, x in out]
 
     def out_time(self, at):
         """Clip-output seconds at which source second `at` first appears."""
@@ -290,7 +311,41 @@ class Edit:
         given = plan.get("layers", [])
         if not isinstance(given, list):
             raise HardcutError("plan: layers is a list, bottom layer first.")
+        self.studied, self.shrunk, self.found, self.fine = False, None, {}, {}
+        self.every = max(1, int(math.ceil(float(self.fps) / 30 - .01)))         # above 30 fps, look at every second frame
         self.layers = [Layer(i, d, self) for i, d in enumerate(given)]
+
+    # --- looking at the cut before layers go on it ---
+
+    def small(self):
+        """Every frame of the cut, 640 pixels long, as far as a layer needs to look."""
+        if self.shrunk is None:
+            W, H = self.size
+            z = min(1, 640 / max(W, H))
+            w, h = max(16, int(W * z)), max(16, int(H * z))
+            last = max(ly.first + ly.n for ly in self.layers if ly.sees)
+            path = os.path.join(tempfile.mkdtemp(dir=self.tmp), "small.raw")
+            self.shrunk = np.memmap(path, np.uint8, "w+", shape=(last, h, w, 3))
+            for k, img in enumerate(self.frames()):
+                if k >= last:
+                    break
+                self.shrunk[k] = cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA)
+            self.studied = True
+        return self.shrunk
+
+    def subject(self, key, frame, clean=None):
+        """Float matte of the person or thing on a frame of the cut."""
+        if key not in self.found:
+            spans = [(ly.first, ly.first + ly.n) for ly in self.layers for v in (ly, ly.matte) if v and v.keep == key]
+            a, b = min(s[0] for s in spans), max(s[1] for s in spans)
+            self.found[key] = a, vision.mattes(self.small()[a:b], key[0], self.every, key[1])
+        first, m = self.found[key]
+        m = m[frame - first]
+        if clean is None:
+            return cv2.resize(m, self.size, interpolation=cv2.INTER_LINEAR).astype(np.float32) / 255
+        if self.fine.get(key, (None,))[0] != frame:
+            self.fine[key] = frame, vision.refine(m, clean)
+        return self.fine[key][1]
 
     # --- what clips and layers ask for ---
 
@@ -447,14 +502,15 @@ class Edit:
         """The finished frames when there are layers: cut, graded layers, look, then the rest on top."""
         try:
             for k, img in enumerate(self.frames()):
+                clean = img.copy() if any(ly.keep and ly.first <= k < ly.first + ly.n for ly in self.layers) else None
                 for ly in self.layers:
                     if ly.graded:
-                        img = ly.draw(img, k)
+                        img = ly.draw(img, k, clean)
                 if self.look:
                     img = looks.apply(img, self.look[0].id, self.look[1], k)
                 for ly in self.layers:
                     if not ly.graded:
-                        img = ly.draw(img, k)
+                        img = ly.draw(img, k, clean)
                 yield img
         finally:
             for ly in self.layers:

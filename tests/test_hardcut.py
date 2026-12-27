@@ -4,6 +4,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
+import cv2
 import numpy as np
 import pytest
 
@@ -488,3 +489,146 @@ def test_beats_finds_the_drop(tmp_path):
     r = beats.find(p)
     assert len(r["drops"]) == 1 and r["drops"][0] == pytest.approx(8.1, abs=.04)
     assert r["sections"][-1]["level"] == "loud" and r["sections"][-1]["from"] == pytest.approx(8.1, abs=.6)
+
+
+# --- cutouts, faces and tracking ---
+
+def scene(tmp_path, dots=False, n=30):
+    """A bright blob with a face-like texture walking across a plain wall, 320x180."""
+    rng = np.random.default_rng(3)
+    patch = cv2.GaussianBlur(rng.integers(0, 255, (60, 60, 3), np.uint8), (0, 0), 1.2)
+    p = str(tmp_path / f"scene{dots}.mp4")
+    from hardcut.media import Writer
+    w = Writer(p, (W, H), 24, crf=8)
+    wall = np.full((H, W, 3), 70, np.uint8)
+    for k in range(n):
+        f = wall.copy()
+        x, y = 40 + 5 * k, 50 + k
+        if dots:
+            f[y:y + 60, x:x + 60] = patch
+        else:
+            cv2.ellipse(f, (x + 30, y + 40), (24, 50), 0, 0, 360, (235, 190, 160), -1, cv2.LINE_AA)
+        w.write(f)
+    w.close()
+    return p
+
+
+@pytest.fixture(autouse=True)
+def own_cache(tmp_path_factory, monkeypatch):
+    monkeypatch.setenv("HARDCUT_CACHE", str(tmp_path_factory.getbasetemp() / "cache"))
+
+
+def test_point_tracking_is_accurate(tmp_path):
+    from hardcut import vision
+    from hardcut.media import read_frames
+    fr = np.stack([f.copy() for f in read_frames(probe(scene(tmp_path, True)), 0, 30, (W, H), 24)])
+    r = vision.follow_point(fr, 10, [(40 + 50 + 30) / W, (50 + 10 + 30) / H], .3)
+    assert r["found"].all()
+    assert np.abs(r["x"] * W - (70 + 5 * np.arange(30))).max() < 1.5 and np.abs(r["y"] * H - (80 + np.arange(30))).max() < 1.5
+    assert np.abs(r["size"] - 1).max() < .03 and np.abs(r["roll"]).max() < 2
+
+
+def test_a_layer_sticks_to_what_it_follows(tmp_path):
+    p = scene(tmp_path, True)
+    e = edit({"clips": [{"src": p}], "layers": [{"shape": "rect", "w": .05, "color": "#00ff00", "follow": {"on": [70 / W, 80 / H], "box": .3}, "y": -.25}]}, tmp_path)
+    for k, f in enumerate(e.picture()):
+        green = (f[..., 1] > 200) & (f[..., 0] < 60) & (f[..., 2] < 60)
+        ys, xs = np.nonzero(green)
+        assert abs(xs.mean() - (70 + 5 * k)) < 3 and abs(ys.mean() - (80 + k - .25 * H)) < 3, k
+
+
+def test_text_goes_behind_the_subject(tmp_path):
+    p = scene(tmp_path)
+    word = {"shape": "rect", "color": "#0000ff"}
+    e = edit({"clips": [{"src": p}], "layers": [{**word, "behind": "light"}]}, tmp_path)
+    for k, f in enumerate(e.picture()):
+        x, y = 40 + 5 * k + 30, 50 + k + 40
+        assert f[y, x, 0] > 180, k                                        # the body stays in front
+        assert f[20, 300, 2] > 240 and f[20, 300, 0] < 20                 # and the layer fills the wall
+    e = edit({"clips": [{"src": p}], "layers": [{**word, "only": "light"}]}, tmp_path)
+    f = list(e.picture())[15]
+    assert f[50 + 15 + 40, 40 + 75 + 30, 2] > 240 and abs(int(f[20, 300, 2]) - 70) < 6
+
+
+def test_cutout_with_an_outline(clips, tmp_path):
+    e = layered([{"src": scene(tmp_path), "cutout": "light", "outline": {"color": "#ff0000", "width": .02}, "end": 1}], clips, tmp_path)
+    s = e.layers[0].sprite(10)[2]
+    whole = np.zeros((H, W, 4), np.float32)
+    x, y, p = e.layers[0].sprite(10)
+    whole[y:y + p.shape[0], x:x + p.shape[1]] = p
+    assert whole[60 + 40, 90 + 30, 3] > .95 and whole[10, 310, 3] < .02 and .08 < (s[..., 3] > .5).mean()
+    red = (whole[..., 0] > .9) & (whole[..., 1] < .1)
+    assert red.sum() > 200
+
+
+def test_a_ghost_of_an_old_shot_does_not_linger(tmp_path):
+    from hardcut import vision
+    a = np.full((6, 90, 160, 3), 70, np.uint8)
+    a[:, 20:80, 20:60] = 230
+    b = np.full((6, 90, 160, 3), 160, np.uint8)
+    b[:, 20:80, 100:140] = 20
+    m = vision.mattes(np.concatenate([a, b]), "light")
+    assert m[5][50, 40] > 200 and m[6][50, 40] < 40 and m[6][50, 120] > 200
+
+
+def test_cutouts_are_kept_for_the_next_render(tmp_path, monkeypatch):
+    from hardcut import vision
+    f = np.full((1, 90, 160, 3), 70, np.uint8)
+    f[:, 20:80, 20:60] = 230
+    first = vision.mattes(f, "light")
+    monkeypatch.setattr(vision.Cutter, "_run", lambda *a: pytest.fail("asked the model again"))
+    assert (vision.mattes(f, "light") == first).all()
+
+
+def test_a_damaged_download_is_refused(tmp_path, monkeypatch):
+    import io
+    from hardcut import vision
+    monkeypatch.setattr(vision.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(b"not a model"))
+    with pytest.raises(HardcutError, match="damaged"):
+        vision.model_path("person")
+    assert not [f for _, _, fs in os.walk(vision.cache()) for f in fs if "human" in f]
+
+
+@pytest.mark.parametrize("layer,words", [
+    ({"text": "a", "behind": "persn"}, "which cutout"),
+    ({"text": "a", "behind": True, "only": True}, "Choose one"),
+    ({"text": "a", "follow": "nose"}, "follow \"face\""),
+    ({"text": "a", "outline": {"size": 1}}, "outline takes"),
+    ({"adjust": {"blur": .1}, "follow": "face"}, "does nothing"),
+])
+def test_cutout_mistakes_get_a_useful_answer(layer, words, clips, tmp_path):
+    with pytest.raises(HardcutError, match=words):
+        layered([layer], clips, tmp_path)
+
+
+def test_no_face_says_so(clips, tmp_path):
+    e = layered([{"text": "a", "follow": "face", "end": .3}], clips, tmp_path)
+    with pytest.raises(HardcutError, match="no face found"):
+        next(e.picture())
+
+
+def test_auto_focus_keeps_the_subject_in_the_crop(tmp_path):
+    p = scene(tmp_path)
+    e = edit({"size": [90, 180], "clips": [{"src": p, "focus": "auto"}]}, tmp_path)
+    f = list(e.frames())
+    for k in (2, 15, 27):
+        body = f[k][..., 0] > 180
+        x = np.nonzero(body)[1].mean()
+        assert body.mean() > .1 and 25 < x < 65, (k, x)
+
+
+def test_review_notices_a_letter_that_is_wholly_outside(clips, tmp_path):
+    from hardcut import eyes
+    for x, off in ((.5, False), (.1, True)):
+        e = layered([{"text": "HARD", "size": .3, "x": x, "font": "anton"}], clips, tmp_path)
+        assert any("runs off" in f["what"] for f in eyes.advice(e)) == off
+
+
+def test_handoff_keeps_text_behind_the_subject(tmp_path):
+    from hardcut import handoff
+    from hardcut.media import read_layer
+    e = edit({"clips": [{"src": scene(tmp_path)}], "layers": [{"name": "bar", "shape": "rect", "behind": "light", "end": .5}]}, tmp_path)
+    handoff.build(e, str(tmp_path / "pkg"))
+    i = probe(str(tmp_path / "pkg" / "layers" / "01_bar.mov"))
+    a = list(read_layer(i, 0, 11, (W, H), 24))[10][..., 3]
+    assert a[20, 300] > 250 and a[60 + 40, 90 + 30] < 5
