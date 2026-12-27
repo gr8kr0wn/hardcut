@@ -431,16 +431,28 @@ class Edit:
     def subject(self, key, frame, clean=None):
         """Float matte of the person or thing on a frame of the cut. For a depth, of all that is nearer."""
         if key not in self.found:
-            spans = [(ly.first, ly.first + ly.n) for ly in self.layers for v in (ly, ly.matte) if v and v.keep == key]
-            a, b = min(s[0] for s in spans), max(s[1] for s in spans)
+            self.found[key] = [], []
+        for (a, b), m in zip(*self.found[key]):
+            if a <= frame < b:
+                m = m[frame - a]
+                break
+        else:
+            # only the stretch around this frame that some layer asks for: the rest of the edit costs nothing
+            a, b = frame, frame + 1
+            spans = sorted((ly.first, ly.first + ly.n) for ly in self.layers for v in (ly, ly.matte) if v and v.keep == key)
+            for _ in spans:
+                near = [q for q in spans if q[0] <= b and q[1] >= a]
+                a, b = min([a, *(q[0] for q in near)]), max([b, *(q[1] for q in near)])
+            b = min(b, len(self.small()))
             if key[0] == "depth":
                 d = depth.maps(self.small()[a:b], max(1, round(float(self.fps) / 12)))     # movement fills in the frames between
                 cut = depth.at_point(d[0], key[1]) - .05 if isinstance(key[1], tuple) else key[1]
-                self.found[key] = a, (colour._smooth((d - cut) / .06 + .5) * 255).astype(np.uint8)
+                m = (colour._smooth((d - cut) / .06 + .5) * 255).astype(np.uint8)
             else:
-                self.found[key] = a, vision.mattes(self.small()[a:b], key[0], self.every, key[1])
-        first, m = self.found[key]
-        m = m[frame - first]
+                m = vision.mattes(self.small()[a:b], key[0], self.every, key[1])
+            self.found[key][0].append((a, b))
+            self.found[key][1].append(m)
+            m = m[frame - a]
         if clean is None:
             return cv2.resize(m, self.size, interpolation=cv2.INTER_LINEAR).astype(np.float32) / 255
         if self.fine.get(key, (None,))[0] != frame:

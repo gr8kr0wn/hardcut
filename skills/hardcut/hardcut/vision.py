@@ -171,11 +171,51 @@ def mattes(frames, name, every=1, pick=None):
         _keep_one(raw, fresh, grey, pick)
 
     both = settle(raw, fresh, grey)
+    starts = [k for k in range(n) if fresh[k]] + [n]
+    for a, b in zip(starts, starts[1:]):
+        both[a:b] = _not_the_room(frames[a:b], both[a:b])
     # half sure is sure enough inside a body: nobody should look like a ghost
     lo, hi = SURE[name]
     curve = np.clip((np.arange(256) - lo) / (hi - lo), 0, 1)
     curve = (curve * curve * (3 - 2 * curve) * 255 + .5).astype(np.uint8)
     return np.stack([curve[np.clip(m + .5, 0, 255).astype(np.uint8)] for m in both])
+
+
+def _not_the_room(frames, m):
+    """Bits of wall that the model took for hair or shoulders: they have the colours of the room and none of the person's."""
+    n, h, w = frames.shape[:3]
+    u = min(h, w)
+    kernel = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * max(1, int(r)) + 1,) * 2)                # noqa: E731
+    room, them = np.ones(32 ** 3, np.float64) * 1e-9, np.ones(32 ** 3, np.float64) * 1e-9
+    code = lambda f: (f[..., 0] >> 3).astype(np.int32) << 10 | (f[..., 1] >> 3).astype(np.int32) << 5 | f[..., 2] >> 3         # noqa: E731
+    for k in range(0, n, max(1, n // 24)):
+        c, on = code(frames[k]), (m[k] > 128).astype(np.uint8)
+        room += np.bincount(c[cv2.dilate(on, kernel(.05 * u)) == 0], minlength=32 ** 3)
+        them += np.bincount(c[cv2.erode(on, kernel(.09 * u)) == 1], minlength=32 ** 3)
+    if room.sum() < 200 or them.sum() < 200:
+        return m
+    soft = lambda t: sum(np.roll(t.reshape(32, 32, 32), s, a) for a in range(3) for s in (-1, 0, 1)).ravel()        # noqa: E731
+    room, them = soft(room / room.sum()), soft(them / them.sum())
+    wall = np.clip((np.log((room + 1e-7) / (them + 1e-7)) - 2.2) / 1.6, 0, 1).astype(np.float32)
+    out = []
+    for f, one in zip(frames, m):
+        on = (one > 128).astype(np.uint8)
+        edge = np.pad(on, 1)[1:-1, 1:-1]
+        deep = cv2.distanceTransform(edge, cv2.DIST_L2, 3)
+        count, lab, stat, _ = cv2.connectedComponentsWithStats(on)
+        if count > 2:                                                       # an island on its own has no body to protect
+            main = 1 + int(np.argmax(stat[1:, cv2.CC_STAT_AREA]))
+            deep[(lab > 0) & (lab != main)] = 0
+        near = np.clip(2 - deep / (.06 * u), 0, 1)
+        gone = cv2.blur(wall[code(f)], (3, 3)) * near
+        solid = cv2.morphologyEx((gone > .5).astype(np.uint8), cv2.MORPH_OPEN, kernel(1)).astype(np.float32)          # patches, not specks
+        rest = one * (1 - gone * cv2.blur(cv2.dilate(solid, kernel(1)), (3, 3)))
+        # what is left standing beside a removed patch and is thin as a line was the edge between two walls
+        on = (rest > 100).astype(np.uint8)
+        thin = cv2.subtract(on, cv2.dilate(cv2.morphologyEx(on, cv2.MORPH_OPEN, kernel(.02 * u)), kernel(1)))
+        thin &= cv2.dilate((solid > 0).astype(np.uint8), kernel(.03 * u))
+        out.append(rest * (1 - cv2.blur(cv2.dilate(thin, kernel(2)).astype(np.float32), (3, 3))))
+    return out
 
 
 def settle(raw, fresh, grey, hold=.55):
@@ -243,7 +283,33 @@ def refine(m, img):
     out = cv2.resize(a, (w, h)) * (cv2.cvtColor(img, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255) + cv2.resize(b, (w, h))
     p = cv2.resize(p, (w, h))
     out = p + (out - p) * np.clip(np.minimum(p, 1 - p) / .06, 0, 1)                   # only the edge is in doubt
-    return np.clip((out - .3) / .58, 0, 1)                                            # a hair inside, or a rim of old wall shows
+    out = np.clip((out - .3) / .58, 0, 1)                                             # a hair inside, or a rim of old wall shows
+    return np.minimum(out, _unmix(img, p, r * q))
+
+
+def _unmix(img, p, r):
+    """How much of each edge pixel is the subject, judged between the colours just inside and just outside. 1 where that says nothing."""
+    h, w = p.shape
+    z = 4 if min(h, w) > 700 else 2
+    size = (w // z, h // z)
+    f = cv2.resize(img, size, interpolation=cv2.INTER_AREA).astype(np.float32) / 255
+    s = cv2.resize(p, size, interpolation=cv2.INTER_AREA)
+    k = max(1, r // z)
+    ell = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1,) * 2)
+    wide = (8 * k + 1,) * 2
+    side = []
+    for part in (cv2.erode((s > .9).astype(np.float32), ell), cv2.erode((s < .05).astype(np.float32), ell)):
+        weight = cv2.blur(part, wide)
+        side.append((cv2.blur(f * part[..., None], wide) / np.maximum(weight, 1e-4)[..., None], weight))
+    (inside, wi), (outside, wo) = side
+    gap = inside - outside
+    far = (gap ** 2).sum(-1)
+    sure = np.clip((np.sqrt(far) - .2) / .15, 0, 1) * np.clip((np.minimum(wi, wo) - .01) / .05, 0, 1)
+    sure = cv2.erode(sure, np.ones((3, 3), np.uint8))                                 # never lean on a place with nothing to compare
+    up = lambda x: cv2.resize(x, (w, h), interpolation=cv2.INTER_LINEAR)                                            # noqa: E731
+    here = ((cv2.GaussianBlur(img, (0, 0), .8).astype(np.float32) / 255 - up(outside)) * up(gap)).sum(-1) / np.maximum(up(far), 1e-3)
+    a = np.clip((here - .2) / .55, 0, 1)
+    return 1 - up(sure) * (1 - a)
 
 
 # --- faces ---

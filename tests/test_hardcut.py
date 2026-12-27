@@ -821,3 +821,42 @@ def test_example_plans_use_known_keys(name):
     from hardcut import edit as ed
     with open(os.path.join(os.path.dirname(__file__), "..", "examples", name + ".json"), encoding="utf-8") as f:
         assert not {k for c in json.load(f)["clips"] for k in c} - set(ed.CLIP_KEYS)
+
+
+def test_only_the_frames_that_need_a_cutout_get_one(monkeypatch, clips, tmp_path):
+    from hardcut import vision
+    asked = []
+
+    def fake(frames, *a):
+        asked.append(len(frames))
+        return np.zeros(frames.shape[:3], np.uint8)
+    monkeypatch.setattr(vision, "mattes", fake)
+    ly = [{"shape": "rect", "behind": "person", "start": a, "end": b} for a, b in ((0, .25), (.2, .5), (2, 2.25))]
+    list(layered(ly, clips, tmp_path).picture())
+    assert asked == [12, 6]
+
+
+def test_wall_taken_for_hair_is_given_back(monkeypatch):
+    from hardcut import vision
+    rng = np.random.default_rng(3)
+    img = np.clip(np.full((180, 320, 3), (170, 50, 40)) + rng.normal(0, 3, (180, 320, 3)), 0, 255).astype(np.uint8)
+    img[60:, 100:220] = np.clip(rng.normal(40, 6, (120, 120, 3)), 0, 255)
+    img[100:150, 130:190] = (150, 95, 70)                                                    # a face, near the wall's colour family
+    wrong = np.zeros((180, 320), np.float32)
+    wrong[60:, 100:220] = 255
+    wrong[40:60, 150:175] = 255                                                              # a horn of wall on the head
+    wrong[10:30, 260:300] = 255                                                              # and an island of it
+    monkeypatch.setattr(vision.Cutter, "__call__", lambda self, f: wrong.copy())
+    m = vision.mattes(np.stack([img] * 4), "person")[2]
+    assert m[42:55, 152:173].mean() < 30 and m[12:28, 262:298].mean() < 10
+    assert m[70:175, 108:212].mean() > 250
+
+
+def test_no_rim_of_the_old_wall(monkeypatch):
+    from hardcut import vision
+    img = np.full((360, 640, 3), (170, 50, 40), np.uint8)
+    img[120:, 200:440] = 35
+    big = np.zeros((360, 640), np.uint8)
+    big[117:, 197:443] = 255                                                                 # three pixels too wide
+    m = vision.refine(big, img)
+    assert m[200, 197:199].max() < .3 and m[117:119, 320].max() < .3 and m[130:350, 210:430].min() > .97
