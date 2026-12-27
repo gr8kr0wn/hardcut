@@ -74,6 +74,8 @@ Every command prints JSON. On `"ok": false`, `error` says what to change.
 | A photo, or a dead flat shot | a clip's `depth`: a camera that moves through it, or pulls focus |
 | Two shots that do not look like the same day | `match` on the second |
 | Grey, yellow or murky footage | `auto`, before any look |
+| A film grade | `wheels`, `curve`, `glow` on the clips, or the user's own `lut` |
+| Heat, dread, a title that breathes | `displace`, small |
 | Change the car's colour, keep only the red | `colors` |
 | Weather, embers, dust, a warm leak over a cut | an `overlay` layer, half of it `behind` the person |
 | Your own zoom, pan or speed curve | a clip's `camera` and `speed` |

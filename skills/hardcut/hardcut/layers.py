@@ -10,12 +10,14 @@ from PIL import Image, ImageCms, ImageOps
 from . import colour as tint
 from . import looks, vision
 from .fx import clamp, vignette
+from .grade import Grade
 from .keys import Track
 from .media import HardcutError, probe, read_layer
 from .overlays import KEYS as OVERLAY_KEYS
 from .overlays import Overlay
 from .text import Text, colour
 
+GRADE = ("wheels", "curve", "lut", "glow", "displace")
 STILLS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
 # name: low, high, rest value
 MOTION = {"x": (-3, 4, .5), "y": (-3, 4, .5), "scale": (0, 20, 1), "rotate": (-7200, 7200, 0), "tilt": (-89, 89, 0),
@@ -25,7 +27,7 @@ TUNE = {"exposure": (-6, 6, 0), "contrast": (0, 4, 1), "saturation": (0, 4, 1), 
 MASK = {"x": (-3, 4, .5), "y": (-3, 4, .5), "w": (0, 6, 1), "h": (0, 6, 1), "radius": (0, 1, 0), "rotate": (-7200, 7200, 0),
         "feather": (0, 1, 0), "progress": (0, 1, 1), "angle": (-360, 360, 0), "opacity": (0, 1, 1)}
 COMMON = {"start", "end", "dur", "blend", "mask", "matte", "shadow", "glow", "look", "graded", "anchor", "motion_blur", "name",
-          "behind", "only", "follow", "outline", "trail", "colors",
+          "behind", "only", "follow", "outline", "trail", "colors", "wheels", "curve", "lut", "displace",
           *MOTION, *TUNE}
 BLENDS = {
     "normal": None,
@@ -266,16 +268,18 @@ class Layer:
             if not isinstance(d["adjust"], dict):
                 raise HardcutError(f"{self.name}: adjust is an object, such as {{\"exposure\": -0.5, \"look\": \"noir\"}}.")
             src = {**d, **d["adjust"]}
-            bad = set(d["adjust"]) - set(TUNE) - {"look", "blur", "colors"}
+            bad = set(d["adjust"]) - set(TUNE) - {"look", "blur", "colors", *GRADE}
             if bad:
                 raise HardcutError(f"{self.name}: adjust has no setting {', '.join(sorted(bad))}. "
-                                   f"Known: {', '.join(TUNE)}, colors, blur, look.")
+                                   f"Known: {', '.join(TUNE)}, colors, {', '.join(GRADE)}, blur, look.")
             if "blur" in d["adjust"]:
                 self.t["blur"] = Track(d["adjust"]["blur"], f"{self.name} blur", 0, .5, **kw)
         self.tune = tracks(src, TUNE, self.name, **kw)
         self.look = ed.look_of(src["look"], self.name) if src.get("look") else None
         self.colors = tint.check(src["colors"], self.name) if src.get("colors") else None
         self.grade = None                                   # auto and match, worked out when first needed
+        self.bench = Grade(src if self.kind != "adjust" else {**{q: d[q] for q in GRADE if q in d}, **d["adjust"]}, self.name, ed.resolve, kw,
+                           glow=self.kind == "adjust")      # on any other layer glow is a halo round it
         self.trail, self.past = None, collections.deque()
         if d.get("trail"):
             tr = {} if d["trail"] is True else dict(d["trail"])
@@ -514,7 +518,8 @@ class Layer:
                 rgb = fn(rgb)
         if self.colors:
             rgb = tint.recolour(rgb, self.colors)
-        rgb = tune(rgb, {q: tr(t) for q, tr in self.tune.items()})
+        rgb = self.bench.colour(tune(rgb, {q: tr(t) for q, tr in self.tune.items()}))
+        rgb = self.bench.shine(rgb, t)
         return looks.apply(rgb, *self.look, k) if self.look else rgb
 
     def _sample(self):
@@ -572,7 +577,7 @@ class Layer:
         op = clamp(a["opacity"])
         if op <= 0 or a["scale"] <= .001 and b["scale"] <= .001:
             return None
-        if self.tune or self.look or self.colors or self.d.get("auto") or self.d.get("match"):
+        if self.tune or self.look or self.colors or self.bench.curves is not None or self.bench.lut or self.d.get("auto") or self.d.get("match"):
             if img.dtype != np.uint8:
                 al = img[..., 3:]
                 rgb = np.clip(img[..., :3] / np.maximum(al, 1e-3) * 255 + .5, 0, 255).astype(np.uint8)
@@ -603,6 +608,8 @@ class Layer:
         soft = a["blur"] * min(W, H)
         glow = self.glow(t) if self.glow else 0
         extra = 3 * soft + (3 * .02 * min(W, H) if glow else 0) + (self.outline[0] + 1 if self.outline else 0)
+        wave = self.bench.displace[0](t) * min(W, H) if self.bench.displace else 0
+        extra += wave
         if self.shadow:
             extra = max(extra, 3 * self.shadow[2] + max(abs(self.shadow[0]), abs(self.shadow[1])))
         lo = np.minimum(p0.min(1), p1.min(1)) - extra - 1
@@ -642,6 +649,8 @@ class Layer:
                 u = (i + .5) / n
                 out += shot(self._place({q: a[q] + (b[q] - a[q]) * u for q in a}, unit, box, pad) @ ups)
             out /= n
+        if wave > .05:
+            out = self.bench.bend(out, t, (x0, y0), (W, H), pin=False)
         if soft > .3:
             out = cv2.GaussianBlur(out, (0, 0), soft)
         if self.outline:
@@ -694,7 +703,7 @@ class Layer:
             return base
         t = k / float(self.ed.fps)
         W, H = self.ed.size
-        out = self._graded(base, frame, t)
+        out = self._graded(self.bench.bend(base, t), frame, t)
         soft = self.t["blur"](t) * min(W, H) if "blur" in self.t else 0
         if soft > 14:                                                   # a wide blur looks the same made at quarter size
             q = cv2.resize(out, (W // 4, H // 4), interpolation=cv2.INTER_AREA)

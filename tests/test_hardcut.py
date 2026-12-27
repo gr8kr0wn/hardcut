@@ -860,3 +860,76 @@ def test_no_rim_of_the_old_wall(monkeypatch):
     big[117:, 197:443] = 255                                                                 # three pixels too wide
     m = vision.refine(big, img)
     assert m[200, 197:199].max() < .3 and m[117:119, 320].max() < .3 and m[130:350, 210:430].min() > .97
+
+
+# --- the colourist's bench ---
+
+def bench(d, **kw):
+    from hardcut.grade import Grade
+    return Grade(d, "x", lambda p: p, {}, **kw)
+
+
+def ramp():
+    return np.repeat(np.arange(256, dtype=np.uint8)[None, :, None], 3, 2).repeat(8, 0)
+
+
+def test_wheels_tint_their_own_range_and_leave_black_and_white():
+    out = bench({"wheels": {"shadows": {"color": "#0060ff", "strength": 1}, "highlights": {"color": "#ff9040", "strength": 1}}}).colour(ramp())[0].astype(int)
+    assert out[50, 2] > out[50, 0] + 10 and out[200, 0] > out[200, 2] + 10
+    assert (out[0] == 0).all() and (out[255] == 255).all() and (np.diff(out, axis=0) >= 0).all()
+
+
+def test_curve_goes_through_its_points_without_overshoot():
+    out = bench({"curve": [[0, .1], [.25, .1], [.5, .6], [1, .9]]}).colour(ramp())[0, :, 0] / 255
+    assert out[0] == pytest.approx(.1, abs=.01) and out[128] == pytest.approx(.6, abs=.02) and out[255] == pytest.approx(.9, abs=.01)
+    assert (np.diff(out) >= 0).all() and out[:60].max() <= .11
+
+
+def write_cube(path, fn, n=9):
+    rows = [fn(np.array([r, g, b]) / (n - 1)) for b in range(n) for g in range(n) for r in range(n)]
+    path.write_text(f"# made by hand\nTITLE \"t\"\nLUT_3D_SIZE {n}\n" + "\n".join("%.6f %.6f %.6f" % tuple(q) for q in rows))
+    return str(path)
+
+
+def test_lut_files_are_read_the_right_way_round(tmp_path):
+    img = np.random.default_rng(0).integers(0, 256, (20, 20, 3), np.uint8)
+    same = bench({"lut": write_cube(tmp_path / "id.cube", lambda c: c)}).colour(img)
+    assert np.abs(same.astype(int) - img).max() <= 1
+    turned = bench({"lut": write_cube(tmp_path / "turn.cube", lambda c: c[[1, 2, 0]])}).colour(img)
+    assert np.abs(turned.astype(int) - img[..., [1, 2, 0]]).max() <= 1
+    half = bench({"lut": {"src": write_cube(tmp_path / "inv.cube", lambda c: 1 - c), "strength": .5}}).colour(img)
+    assert np.abs(half.astype(int) - 128).max() <= 2
+
+
+def test_glow_spills_from_highlights_only():
+    img = np.full((180, 320, 3), 40, np.uint8)
+    assert (bench({"glow": 1}).shine(img, 0) == img).all()
+    img[80:100, 150:170] = 255
+    out = bench({"glow": {"amount": 1, "color": "#ff8000"}}).shine(img, 0).astype(int)
+    assert out[90, 180, 0] > 60 and out[90, 180, 0] > out[90, 180, 2] + 10 and abs(out[5, 5] - 40).max() <= 2
+
+
+def test_displace_bends_the_middle_and_holds_the_border():
+    img = (np.indices((180, 320)).sum(0) // 2)[..., None].repeat(3, 2).astype(np.uint8)
+    g = bench({"displace": {"amount": .05, "speed": 2}})
+    a, b, c = g.bend(img, 0), g.bend(img, 0), g.bend(img, .4)
+    assert (a == b).all() and (a != c).any() and (a[60:120, 100:220] != img[60:120, 100:220]).mean() > .5
+    edge = np.abs(a.astype(int) - img)
+    assert max(edge[0].max(), edge[-1].max(), edge[:, 0].max(), edge[:, -1].max()) <= 1
+
+
+def test_the_bench_works_on_clips_layers_and_masks(clips, tmp_path):
+    lut = write_cube(tmp_path / "blue.cube", lambda c: np.array([0, 0, c.mean()]))
+    e = edit({"clips": [{"src": clips["a"], "out": 1, "lut": lut}], "layers": [
+        {"adjust": {"wheels": {"midtones": {"light": .5}}, "glow": .4}, "mask": {"shape": "rect", "w": .3}},
+        {"text": "HI", "size": .3, "displace": {"amount": .03}, "end": .5}]}, tmp_path)
+    base, out = next(e.frames()), next(e.picture())
+    assert base[..., :2].max() <= 2 and (out != base).any() and (out[:, :60] == base[:, :60]).all()
+
+
+@pytest.mark.parametrize("key,v,words", [
+    ("curve", [[.5, .5], [.2, .2]], "left to right"), ("wheels", {"mids": "#fff"}, "no setting mids"),
+    ("lut", "look.png", ".cube"), ("lut", "gone.cube", "No such file"), ("glow", {"power": 2}, "no setting power"), ("displace", 4, "between")])
+def test_bench_mistakes_get_a_useful_answer(key, v, words, clips, tmp_path):
+    with pytest.raises(HardcutError, match=words):
+        list(edit({"clips": [{"src": clips["a"], key: v}]}, tmp_path).frames())

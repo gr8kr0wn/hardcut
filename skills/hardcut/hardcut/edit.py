@@ -15,11 +15,12 @@ from . import camera, colour, cuts, depth, looks, sfx, speed, vision  # noqa: F4
 from .fx import Pose, Retimer, clamp, shoot
 from .media import SR, HardcutError, Writer, mux, probe, read_audio, read_frames, standard_fps, write_wav
 from .keys import Track
-from .layers import STILLS, TUNE, Layer, load_still, tracks, tune
+from .grade import Grade
+from .layers import GRADE, STILLS, TUNE, Layer, load_still, tracks, tune
 from .registry import get
 
 CLIP_KEYS = {"src", "in", "out", "fx", "gain", "beats", "focus", "camera", "speed", "look", "auto", "match", "colors",
-             "depth", *TUNE}
+             "depth", *GRADE, *TUNE}
 PLAN_KEYS = {"clips", "cuts", "layers", "look", "music", "fps", "size", "sfx", "output", "snap", "volume"}
 CAMERA = {"zoom": (1, 8, 1), "x": (0, 1, .5), "y": (0, 1, .5), "rotate": (-360, 360, 0)}
 WHEN = re.compile(r"^\s*(clip|beat)\s*(\d+)(\s+end)?\s*(?:([+-])\s*(\d*\.?\d+))?\s*$")
@@ -105,7 +106,7 @@ class Clip:
                 self.map = speed.Map(pos, np.array([clamp(tr(x / float(fps)), .05, 20) for x in pos]))
         self.n = len(self.map.pos) if self.map else self.src_n
         self.beats = [seconds(b) for b in d.get("beats", [])]
-        self.d, self.look_of, self.sound = d, look_of, sound
+        self.d, self.look_of, self.sound, self.resolve, self.bench = d, look_of, sound, resolve, None
         self.camera, self.tune, self.look, self.colors, self.space = {}, {}, None, None, None
         self.correction, self.grade, self.store = correction, None, None
         for r, p, o, at in ([self.speed] if self.speed else []) + self.moves:
@@ -126,6 +127,7 @@ class Clip:
         self.tune = tracks(d, TUNE, f"clip {i + 1}", **kw)
         self.look = self.look_of(d["look"], f"clip {i + 1}") if d.get("look") else None
         self.colors = colour.check(d["colors"], f"clip {i + 1}") if d.get("colors") else None
+        self.bench = Grade(d, f"clip {i + 1}", self.resolve, kw)
         if d.get("depth"):
             v, focus = depth.read(d["depth"], f"clip {i + 1}")
             self.space = tracks(v, depth.MOVES, f"clip {i + 1} depth", **kw), focus
@@ -133,7 +135,7 @@ class Clip:
     @property
     def dressed(self):
         """True when the frames need more than reading."""
-        return bool(self.moves or self.camera or self.tune or self.look or self.colors or self.space or self.d.get("auto") or self.d.get("match"))
+        return bool(self.moves or self.camera or self.tune or self.look or self.colors or self.space or self.bench or self.d.get("auto") or self.d.get("match"))
 
     def corrected(self, img):
         """Auto, then match: the steps that make a shot right before anyone has an opinion."""
@@ -212,11 +214,15 @@ class Clip:
                 v = {q: self.camera[q].pair(k * dt, (k + .5) * dt) if q in self.camera else (rest, rest)
                      for q, (_, _, rest) in CAMERA.items()}
                 img = shoot(img, *(self._pose({q: v[q][j] for q in v}) for j in (0, 1)))
+            if self.bench:
+                img = self.bench.bend(img, k * dt)
             img = self.corrected(img)
             if self.colors:
                 img = colour.recolour(img, self.colors)
             if self.tune:
                 img = tune(img, {q: tr(k * dt) for q, tr in self.tune.items()})
+            if self.bench:
+                img = self.bench.shine(self.bench.colour(img), k * dt)
             if self.look:
                 img = looks.apply(img, *self.look, k)
             yield img

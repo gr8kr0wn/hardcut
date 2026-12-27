@@ -107,6 +107,14 @@ video stay between 8% and 80% of the height.
   "light": -0.2}` nudges. Colours are red, orange, yellow, green, cyan, blue, purple, pink, skin, a `#hex` from the shot, or a list. `range` (degrees of hue, about 24) widens it.
   Red, orange, yellow and pink leave skin alone; `"protect_skin": false` stops that. It picks by colour only, so everything of that colour changes. To change
   one thing, put the rule on an `adjust` layer with a mask, `follow` or `only`. White, grey and black cannot be picked.
+- **`wheels`**: `{"shadows": {"color": "#0a5a78", "strength": 0.6}, "highlights": "#ffb060", "midtones": {"light": -0.1}}`. Colour and light for each range.
+  Pure black and white never move. `strength` 0 to 1, `light` -1 to 1.
+- **`curve`**: `[[0, 0], [0.25, 0.17], [0.7, 0.76], [1, 0.97]]` is a film-like contrast. Lift the first point for faded blacks. For one channel: `{"red": [...]}`.
+- **`lut`**: a `.cube` file, or `{"src": "look.cube", "strength": 0.6}`. A LUT made for log footage will crush ordinary video: try 0.5 first.
+- **`glow`**: `0.8`, or `{"amount": 0.8, "threshold": 0.55, "radius": 0.035, "color": "#ffc890"}`. Only highlights spill. `amount` takes keyframes, so it can hit on a beat.
+  On text, shapes and pictures `glow` is a halo round the layer.
+- **`displace`**: `0.01`, or `{"amount": 0.02, "size": 0.12, "speed": 3}`. Turbulence, like heat in the air. 0.003 to 0.01 is felt, 0.03 is seen. Works on text too.
+  All five also go inside `adjust`, so a mask, `only` or `behind` can place them. Order: `displace`, colours, settings, `wheels` and `curve`, `lut`, `glow`, `look`.
 - **`depth`**: a camera and a lens inside a flat picture, photo or video.
   `{"push": [[0, 0], [-0.01, 0.6]], "x": [[0, -0.5], [-0.01, 0.5]]}` flies in while sliding sideways. `push` 0 to 1; `x`, `y` -1 to 1.
   `{"focus": [[0, [0.7, 0.4]], [1.5, [0.7, 0.4]], [2.2, [0.3, 0.4], "ease"]], "aperture": 0.7}` pulls focus from one thing to another. `focus` is a place, or a
