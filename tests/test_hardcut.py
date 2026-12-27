@@ -933,3 +933,21 @@ def test_the_bench_works_on_clips_layers_and_masks(clips, tmp_path):
 def test_bench_mistakes_get_a_useful_answer(key, v, words, clips, tmp_path):
     with pytest.raises(HardcutError, match=words):
         list(edit({"clips": [{"src": clips["a"], key: v}]}, tmp_path).frames())
+
+
+def test_hit_puts_the_moment_on_the_frame(clips, tmp_path):
+    c = edit({"fps": 24, "clips": [{"src": clips["a"], "in": .5, "out": 2, "hit": {"at": 1, "on": .25, "dur": 1.25}, "smooth": False}]}, tmp_path).clips[0]
+    assert c.n == 30 and c.map.pos[6] == 24 and c.map.pos[-1] == 35 and (np.diff(c.map.pos) >= 0).all()
+    assert c.map.pos[1] - c.map.pos[0] > 3 * (c.map.pos[8] - c.map.pos[7])
+    for bad, words in (({"at": 9, "on": 0, "dur": 1}, "inside the clip"), ({"at": 1}, "takes at")):
+        with pytest.raises(HardcutError, match=words):
+            edit({"clips": [{"src": clips["a"], "hit": bad}]}, tmp_path)
+
+
+def test_finished_layers_leave_the_memory(clips, tmp_path):
+    e = edit({"size": [320, 180], "fps": 12, "clips": [{"src": clips["a"], "in": 0, "out": 2}],
+              "layers": [{"text": "ONE", "start": 0, "end": .5}, {"src": clips["b"], "start": .5, "end": 1},
+                         {"text": "TWO", "start": 1, "end": 2}]}, tmp_path)
+    for k, _ in enumerate(e.picture()):
+        if k == 14:
+            assert e.layers[0].text.cache is None and e.layers[1].reader is None and e.layers[2].text.cache is not None

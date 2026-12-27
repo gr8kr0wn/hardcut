@@ -20,7 +20,7 @@ from .layers import GRADE, STILLS, TUNE, Layer, load_still, tracks, tune
 from .registry import get
 
 CLIP_KEYS = {"src", "in", "out", "fx", "gain", "beats", "focus", "camera", "speed", "look", "auto", "match", "colors",
-             "depth", *GRADE, *TUNE}
+             "depth", "hit", "smooth", *GRADE, *TUNE}
 PLAN_KEYS = {"clips", "cuts", "layers", "look", "music", "fps", "size", "sfx", "output", "snap", "volume"}
 CAMERA = {"zoom": (1, 8, 1), "x": (0, 1, .5), "y": (0, 1, .5), "rotate": (-360, 360, 0)}
 WHEN = re.compile(r"^\s*(clip|beat)\s*(\d+)(\s+end)?\s*(?:([+-])\s*(\d*\.?\d+))?\s*$")
@@ -104,6 +104,10 @@ class Clip:
             if not (tr.still and tr(0) == 1):
                 pos = speed._integrate(self.src_n, lambda x: clamp(tr(x / float(fps)), .05, 20))
                 self.map = speed.Map(pos, np.array([clamp(tr(x / float(fps)), .05, 20) for x in pos]))
+        if "hit" in d:
+            if self.map:
+                raise HardcutError(f"clip {i + 1}: hit sets the speed by itself, so leave out speed and speed moves.")
+            self.map = self._hit(d["hit"])
         self.n = len(self.map.pos) if self.map else self.src_n
         self.beats = [seconds(b) for b in d.get("beats", [])]
         self.d, self.look_of, self.sound, self.resolve, self.bench = d, look_of, sound, resolve, None
@@ -148,6 +152,20 @@ class Clip:
 
     def sample(self):
         return colour.sample(self.info, self.start, self.src_n / float(self.fps))
+
+    def _hit(self, v):
+        """One moment of the source on one exact frame: rush to it, hang on it, then let go. {"at": source s, "on": s in the clip, "dur": s}"""
+        f, name = float(self.fps), f"clip {self.i + 1} hit"
+        if not isinstance(v, dict) or not {"at", "on", "dur"} <= set(v) or set(v) - {"at", "on", "dur", "hang"}:
+            raise HardcutError(f"{name} takes at, on and dur, and hang if you like, all in seconds.")
+        at, on, n = float(v["at"]) * f, int(round(float(v["on"]) * f)), int(round(float(v["dur"]) * f))
+        hang, last = float(v.get("hang", 1.35)), self.src_n - 1
+        if not (0 <= at <= last and 0 <= on < n):
+            raise HardcutError(f"{name}: at must be inside the clip and on inside dur. This clip is {self.src_n / f:.2f}s of footage.")
+        k = np.arange(n, dtype=float)
+        after = np.clip((k - on) / max(1, n - 1 - on), 0, 1) ** clamp(hang, 1, 4)
+        pos = np.where(k < on, at * k / max(1, on), at + (last - at) * after)
+        return speed.Map(pos, np.gradient(pos) if n > 1 else np.ones(1))
 
     def _focus(self, f):
         """0.3, or [[0, 0.3], [1.5, 0.6]] to follow a subject. Seconds count from the clip's in point."""
@@ -298,7 +316,7 @@ class Clip:
         store = np.memmap(path, np.uint8, "w+", shape=(count, h, w, 3))
         for j, f in enumerate(read_frames(self.info, self.start, count, self.size, rate, self.focus)):
             store[j] = f
-        rt, m = Retimer(store), self.map
+        rt, m = Retimer(store, "flow" if self.d.get("smooth", True) else "none"), self.map
         span = np.abs(m.rate) if m.span is None else m.span
         try:
             for k, pos in enumerate(m.pos):
@@ -456,6 +474,7 @@ class Edit:
                 m = (colour._smooth((d - cut) / .06 + .5) * 255).astype(np.uint8)
             else:
                 m = vision.mattes(self.small()[a:b], key[0], self.every, key[1])
+            vision.LOADED.clear()                           # the model is worth a gigabyte and the answers are kept
             self.found[key][0].append((a, b))
             self.found[key][1].append(m)
             m = m[frame - a]
@@ -666,6 +685,9 @@ class Edit:
                     if not ly.graded:
                         img = ly.draw(img, k, clean)
                 yield img
+                for ly in self.layers:                      # what has left the screen should leave the memory too
+                    if k == ly.first + ly.n - 1:
+                        ly.close()
         finally:
             for ly in self.layers:
                 ly.close()

@@ -722,5 +722,11 @@ class Layer:
     def close(self):
         if getattr(self, "reader", None):
             self.reader.close()
+            self.reader = None
+        if self.kind == "text":
+            self.text.cache = None
+        self.past.clear()
+        if self.matte:
+            self.matte.close()
 
 
