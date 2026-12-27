@@ -99,6 +99,10 @@ video stay between 8% and 80% of the height.
 
 - `camera`: `{"zoom": [[0, 1], [-0.01, 1.4, "ease-in"]], "x": 0.6, "y": 0.4, "rotate": 0}`. `x`, `y` are the point it looks at.
 - `speed`: `0.5`, or a curve on the source's own seconds: `[[0, 2], [1, 2], [1.2, 0.3, "snappy"]]`.
+- **`hit`**: puts one moment of the shot on one exact frame: `{"at": 0.4, "on": 0.17, "dur": 0.6}`. `at` is the contact in source seconds from `in`, `on` is
+  when it should land in the finished clip, `dur` is how long the clip lasts. It rushes to the contact, hangs, then lets go; `hang` (1 to 4) hangs longer.
+  To hit a drum: cut about 4 frames before it and make `on` those 4 frames. It sets the speed itself, so leave out `speed` and speed moves.
+- **`smooth: false`**: slow motion shows the source's own frames and draws none in between. Use it on anime and stepped 3D animation, which otherwise smears.
 - `look` and the colour settings above, for one shot. They happen in this order: `depth`, moves, `camera`, `auto`, `match`, `colors`, settings, `look`.
 - **`auto`**: `true` or a strength up to 1. Fixes black, white, colour cast and brightness. Night stays night. Use it on phone footage, not on film.
 - **`match`**: `"clip 1"`, or a picture or video, or `{"to": "clip 1", "strength": 0.6}`. Gives this shot the light and colour of that one. Match every shot

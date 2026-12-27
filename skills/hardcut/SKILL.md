@@ -63,6 +63,8 @@ Every command prints JSON. On `"ok": false`, `error` says what to change.
 | Tech, failure, something wrong | `glitch-cut`, `dutch-tilt` |
 | Build into a drop | `strobe-cut`, `slice-push`, `beat-stutter` |
 | The peak of an action | `hero-ramp` |
+| A punch, clash or landing that must fall on a drum | a clip's `hit` |
+| Slow motion on anime or stepped animation | `smooth: false` with `hit` or `speed` |
 | TikTok or AMV edit to a hard track | `velocity` on every moving shot after the drop |
 | Meet a character, show a number | `freeze-hit` |
 | Something lands | `impact-shake` |

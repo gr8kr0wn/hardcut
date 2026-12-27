@@ -63,6 +63,14 @@ as it moves, and crop to vertical with the face kept in frame. A small cutout mo
 It works out how far away everything is, so a camera can fly in, a lens can pull focus, and a title can stand behind a car. Shots can be matched to each
 other or corrected, one colour can change while skin stays put, and leaks, dust, sparks, flares, rain, snow, bokeh and fog are drawn in code.
 
+There is a real grade too: colour wheels, curves, `.cube` LUTs, highlight glow and heat shimmer, on a shot, a layer or the whole cut. And `hit` puts the exact
+frame of a sword clash on the exact frame of a drum:
+
+```json
+{"src": "fight.mp4", "in": 98.6, "out": 100, "hit": {"at": 0.4, "on": 0.17, "dur": 0.6}, "smooth": false,
+ "curve": [[0, 0], [0.25, 0.17], [0.7, 0.76], [1, 0.97]], "lut": {"src": "look.cube", "strength": 0.6}, "glow": 0.6}
+```
+
 ## Layers and keyframes
 
 <p align="center"><a href="docs/media/teaser.mp4"><img src="docs/media/teaser.webp" alt="Teaser: battery at two percent, a robot, a split screen, and a title filled with fire" width="100%"></a></p>
